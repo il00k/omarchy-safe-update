@@ -238,7 +238,7 @@ def cmd_config(args: argparse.Namespace) -> int:
             return 2
         try:
             set_value(args.key, args.value)
-        except (ConfigError, ValueError) as exc:
+        except (ConfigError, ValueError, FileExistsError, TimeoutError) as exc:
             print(f"Config error: {exc}", file=sys.stderr)
             return 2
         print(f"Saved {args.key}.")

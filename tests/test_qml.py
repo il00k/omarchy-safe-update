@@ -162,6 +162,7 @@ class QmlApiTests(unittest.TestCase):
         source = WIDGET.read_text(encoding="utf-8")
         self.assertIn("text: root.iconGlyph()", source)
         self.assertIn("tooltipText: root.stateWords()", source)
+        self.assertIn('Quickshell.execDetached(["omarchy-safe-update", "window"])', source)
         self.assertIn("PopupCard", source)
         self.assertIn('text: "Check now"', source)
         self.assertIn('text: "Update / Approve"', source)

@@ -334,6 +334,11 @@ def dumps(cfg: dict[str, Any]) -> str:
                 continue
             lines.append(f"{key} = {_toml_value(value)}")
         lines.append("")
+    for check in cfg.get("health", {}).get("checks") or []:
+        lines.append("[[health.checks]]")
+        for key, value in check.items():
+            lines.append(f"{key} = {_toml_value(value)}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -348,37 +353,59 @@ def save(cfg: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
     return validated
 
 
-def set_value(key: str, value: str) -> dict[str, Any]:
-    cfg = load()
+def _assign(cfg: dict[str, Any], key: str, value: str) -> bool:
+    """Apply one setting in memory. Return True when the schedule changed."""
     parts = key.split(".")
     if len(parts) == 1:
         if parts[0] != "mode":
             raise ConfigError("only mode can be set without a section")
+        if value not in ALLOWED_MODES:
+            raise ConfigError("mode must be notify, download, or approve")
+        changed = cfg.get("mode") != value
         cfg["mode"] = value
-    elif len(parts) == 2:
-        section, name = parts
-        if section not in cfg or not isinstance(cfg[section], dict) or name not in cfg[section]:
-            raise ConfigError(f"unknown setting: {key}")
-        current = cfg[section][name]
-        if isinstance(current, bool):
-            lowered = value.strip().lower()
-            if lowered not in {"true", "false", "1", "0", "yes", "no", "on", "off"}:
-                raise ConfigError(f"{key} must be true or false")
-            cfg[section][name] = lowered in {"true", "1", "yes", "on"}
-        elif isinstance(current, int) and not isinstance(current, bool):
-            cfg[section][name] = int(value)
-        elif isinstance(current, list):
-            raise ConfigError(f"{key} cannot be set from the status window")
-        else:
-            cfg[section][name] = value
-    else:
+        return False
+    if len(parts) != 2:
         raise ConfigError(f"unknown setting: {key}")
+    section, name = parts
+    if section not in cfg or not isinstance(cfg[section], dict) or name not in cfg[section]:
+        raise ConfigError(f"unknown setting: {key}")
+    current = cfg[section][name]
+    if isinstance(current, bool):
+        lowered = value.strip().lower()
+        if lowered not in {"true", "false", "1", "0", "yes", "no", "on", "off"}:
+            raise ConfigError(f"{key} must be true or false")
+        cfg[section][name] = lowered in {"true", "1", "yes", "on"}
+    elif isinstance(current, int) and not isinstance(current, bool):
+        cfg[section][name] = int(value)
+    elif isinstance(current, list):
+        raise ConfigError(f"{key} cannot be set from the status window")
+    else:
+        cfg[section][name] = value
+    return key.startswith("schedule.") and cfg[section][name] != current
+
+
+def save_values(updates: dict[str, str]) -> dict[str, Any]:
+    """Validate every change, then write the config once."""
+    cfg = load()
+    schedule_changed = False
+    for key, value in updates.items():
+        if _assign(cfg, key, value):
+            schedule_changed = True
     saved = save(cfg)
-    if key.startswith("schedule."):
+    if schedule_changed:
         from osu import timer
 
-        timer.apply_schedule(saved, enable=True)
+        try:
+            ok, detail = timer.apply_schedule(saved, enable=timer.timers_allowed())
+        except (FileExistsError, TimeoutError) as exc:
+            raise ConfigError(str(exc)) from exc
+        if not ok:
+            raise ConfigError(detail or "could not apply the new schedule")
     return saved
+
+
+def set_value(key: str, value: str) -> dict[str, Any]:
+    return save_values({key: value})
 
 
 def bundled_categories_off(cfg: dict[str, Any]) -> list[str]:

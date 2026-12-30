@@ -65,6 +65,8 @@ BarWidget {
       return "error"
     if (data.retry_needed || phase === "waiting")
       return "retry"
+    if (phase === "paused" || phase === "checking" || phase === "cancelled")
+      return "current"
     if (phase === "ready" || phase === "installing" || phase === "health" || (data.package_count || 0) > 0)
       return "updates"
     return "current"
@@ -109,7 +111,10 @@ BarWidget {
 
   function systemLines() {
     var data = root.statusData || {}
-    var packages = data.packages || ((data.categories && data.categories.system) ? data.categories.system : [])
+    var phase = data.phase || ""
+    var packages = data.packages || []
+    if (packages.length === 0 && (phase === "ready" || phase === "waiting" || phase === "failed" || phase === "installing" || phase === "health"))
+      packages = (data.categories && data.categories.system) ? data.categories.system : []
     return root.listed(packages, "No system updates are listed.")
   }
 
@@ -167,15 +172,20 @@ BarWidget {
   Process {
     id: approveProcess
     command: ["omarchy-safe-update", "approve-terminal"]
-    onExited: root.actionNote = "A terminal opened for the update. Type your password there if Omarchy asks."
+    onExited: function(exitCode) {
+      if (exitCode === 0)
+        root.actionNote = "A terminal opened for the update. Type your password there if Omarchy asks."
+      else
+        root.actionNote = "Could not open a terminal for the update. Run: omarchy-safe-update approve"
+    }
   }
 
   Process {
     id: saveProcess
     property var pending: []
     command: pending.length ? pending : ["omarchy-safe-update", "status"]
-    onExited: {
-      root.actionNote = "Settings saved."
+    onExited: function(exitCode) {
+      root.actionNote = exitCode === 0 ? "Settings saved." : "Settings were not saved."
       root.refresh()
     }
   }
@@ -197,7 +207,7 @@ BarWidget {
     tooltipText: root.stateWords()
     active: false
     foreground: root.iconColor()
-    fontSize: root.look().large_text ? Math.round(Style.font.body * 1.25) : Style.font.body
+    fontSize: (root.look().large_text || root.look().high_contrast) ? Math.round(Style.font.body * 1.25) : Style.font.body
     Accessible.name: root.statusData && root.statusData.label ? root.statusData.label : "Safe Update"
     Accessible.description: root.stateWords()
     onPressed: function(mouseButton) {
@@ -206,11 +216,9 @@ BarWidget {
       } else if (mouseButton === Qt.MiddleButton) {
         checkProcess.running = true
       } else {
-        root.popupOpen = !root.popupOpen
-        if (root.popupOpen)
-          root.refresh()
-        else
-          root.close()
+        // A real window can take keyboard focus. The bar popup cannot, so the
+        // schedule field would not receive typing.
+        Quickshell.execDetached(["omarchy-safe-update", "window"])
       }
     }
   }
@@ -355,10 +363,10 @@ BarWidget {
             font.bold: true
           }
           Button {
-            text: root.statusData && root.statusData.mode === "approve" ? "Notify only: off" : "Notify only: on"
+            text: root.statusData && root.statusData.mode === "notify" ? "Notify only: on" : "Notify only: off"
             foreground: Commons.Color.popups.text
             onClicked: {
-              var next = (root.statusData && root.statusData.mode === "approve") ? "notify" : "approve"
+              var next = (root.statusData && root.statusData.mode === "notify") ? "approve" : "notify"
               saveProcess.pending = ["omarchy-safe-update", "config", "set", "mode", next]
               saveProcess.running = true
             }
@@ -370,23 +378,18 @@ BarWidget {
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
           }
-          TextField {
-            id: scheduleField
-            width: parent.width
+          Text {
+            textFormat: Text.PlainText
             text: root.statusData && root.statusData.schedule ? root.statusData.schedule : "*-*-* 09:00:00"
-            foreground: Commons.Color.popups.text
-            onAccepted: {
-              saveProcess.pending = ["omarchy-safe-update", "config", "set", "schedule.on_calendar", scheduleField.text]
-              saveProcess.running = true
-            }
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            width: parent.width
           }
           Button {
-            text: "Save schedule"
+            text: "Edit schedule in the status window"
             foreground: Commons.Color.popups.text
-            onClicked: {
-              saveProcess.pending = ["omarchy-safe-update", "config", "set", "schedule.on_calendar", scheduleField.text]
-              saveProcess.running = true
-            }
+            onClicked: Quickshell.execDetached(["omarchy-safe-update", "window"])
           }
           Button {
             text: root.look().color_palette === "colorblind-safe" ? "Colorblind-safe accents: on" : "Colorblind-safe accents: off"

@@ -19,7 +19,7 @@ Turn on `accessibility.color_palette = "colorblind-safe"` if you also want blue,
 
 ## Status window
 
-Left-click the icon to open the status window. It stays open until you choose **Close**, or until you click outside it.
+Left-click the icon to open the status window. It stays open until you choose **Close**.
 
 The window shows:
 

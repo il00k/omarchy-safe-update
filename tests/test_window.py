@@ -21,6 +21,8 @@ class IconStateTests(unittest.TestCase):
         self.assertEqual(icon_glyph({"phase": "waiting", "label": "Waiting", "retry_needed": True}), "◆")
         self.assertEqual(icon_glyph({"phase": "failed", "label": "Check failed"}), "■")
         self.assertEqual(icon_state({"phase": "idle", "label": "No system updates", "package_count": 0}), "current")
+        self.assertEqual(icon_state({"phase": "paused", "label": "Paused", "package_count": 3}), "current")
+        self.assertEqual(icon_state({"phase": "checking", "label": "Checking", "package_count": 2}), "current")
 
 
 class StatusPayloadTests(unittest.TestCase):
@@ -61,6 +63,42 @@ class ConfigSetTests(unittest.TestCase):
             self.assertEqual(cfg["schedule"]["on_calendar"], "*-*-* 10:30:00")
             self.assertEqual(cfg["accessibility"]["color_palette"], "colorblind-safe")
             self.assertTrue(cfg["accessibility"]["reduced_motion"])
+
+    def test_save_keeps_health_checks_and_disabled_timers(self) -> None:
+        from osu.config import save_values
+        from osu.paths import config_file, timers_disabled_flag
+
+        with TempHome() as env:
+            path = config_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                'mode = "download"\n\n[schedule]\non_calendar = "*-*-* 09:00:00"\n\n'
+                '[[health.checks]]\ntype = "service"\nname = "pipewire"\nuser = true\nrequired = false\n',
+                encoding="utf-8",
+            )
+            flag = timers_disabled_flag()
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.write_text("1\n", encoding="utf-8")
+            save_values(
+                {
+                    "accessibility.high_contrast": "true",
+                    "schedule.on_calendar": "*-*-* 10:00:00",
+                }
+            )
+            cfg = load()
+            self.assertEqual(cfg["mode"], "download")
+            self.assertEqual(cfg["health"]["checks"][0]["name"], "pipewire")
+            self.assertTrue(flag.exists())
+            self.assertEqual(cfg["schedule"]["on_calendar"], "*-*-* 10:00:00")
+
+    def test_invalid_batch_save_changes_nothing(self) -> None:
+        from osu.config import ConfigError, save_values
+
+        with TempHome():
+            set_value("mode", "notify")
+            with self.assertRaises(ConfigError):
+                save_values({"mode": "approve", "accessibility.color_palette": "neon"})
+            self.assertEqual(load()["mode"], "notify")
 
     def test_config_set_cli(self) -> None:
         with TempHome():

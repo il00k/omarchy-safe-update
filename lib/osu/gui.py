@@ -8,7 +8,7 @@ import threading
 from typing import Any
 
 from osu.accessibility import icon_glyph, icon_state
-from osu.config import load, set_value
+from osu.config import load
 from osu.launch import installed_command, terminal_argv
 from osu.state import load_state, public_status
 from osu.theme import load_theme
@@ -126,7 +126,10 @@ def run_window() -> int:
         state_line.configure(text=f"{glyph}  {status.get('label') or 'Safe Update'}", fg=color if palette == "colorblind-safe" else fg)
         detail.configure(text=status.get("detail") or "")
         categories = status.get("categories") or {}
-        system = list(status.get("packages") or categories.get("system") or [])
+        phase = status.get("phase") or ""
+        system = list(status.get("packages") or [])
+        if not system and phase in {"ready", "waiting", "failed", "installing", "health"}:
+            system = list(categories.get("system") or [])
         plugins = list(categories.get("plugins") or [])
         set_text(system_box, _lines(system, "No system updates are listed."))
         set_text(plugin_box, _lines(plugins, "No plugin updates are listed."))
@@ -176,6 +179,7 @@ def run_window() -> int:
         hide_confirm()
         settings.pack(side="bottom", fill="x", pady=(8, 0))
         cfg = load()
+        mode_before["value"] = cfg.get("mode") or "notify"
         notify_var.set(cfg.get("mode") == "notify")
         schedule_var.set(cfg["schedule"]["on_calendar"])
         access = cfg["accessibility"]
@@ -187,15 +191,28 @@ def run_window() -> int:
         plain_var.set(bool(access.get("plain_notifications")))
 
     def save_settings() -> None:
+        from osu.config import save_values
+
+        previous = mode_before.get("value") or "notify"
+        if notify_var.get():
+            mode = "notify"
+        elif previous == "notify":
+            mode = "approve"
+        else:
+            mode = previous
         try:
-            set_value("mode", "notify" if notify_var.get() else "approve")
-            set_value("schedule.on_calendar", schedule_var.get().strip())
-            set_value("accessibility.color_palette", "colorblind-safe" if palette_var.get() else "theme")
-            set_value("accessibility.high_contrast", "true" if contrast_var.get() else "false")
-            set_value("accessibility.distinct_shapes", "true" if shapes_var.get() else "false")
-            set_value("accessibility.large_text", "true" if large_var.get() else "false")
-            set_value("accessibility.reduced_motion", "true" if motion_var.get() else "false")
-            set_value("accessibility.plain_notifications", "true" if plain_var.get() else "false")
+            save_values(
+                {
+                    "mode": mode,
+                    "schedule.on_calendar": schedule_var.get().strip(),
+                    "accessibility.color_palette": "colorblind-safe" if palette_var.get() else "theme",
+                    "accessibility.high_contrast": "true" if contrast_var.get() else "false",
+                    "accessibility.distinct_shapes": "true" if shapes_var.get() else "false",
+                    "accessibility.large_text": "true" if large_var.get() else "false",
+                    "accessibility.reduced_motion": "true" if motion_var.get() else "false",
+                    "accessibility.plain_notifications": "true" if plain_var.get() else "false",
+                }
+            )
         except Exception as exc:
             message.configure(text=str(exc))
             return
@@ -203,6 +220,7 @@ def run_window() -> int:
         message.configure(text="Settings saved.")
         refresh()
 
+    mode_before = {"value": "notify"}
     notify_var = tk.BooleanVar(value=True)
     schedule_var = tk.StringVar(value="")
     palette_var = tk.BooleanVar(value=False)
