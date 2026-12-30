@@ -312,10 +312,16 @@ BarWidget {
       root.finishSave(exitCode)
     }
     onRunningChanged: {
-      if (!saveProcess.running && root.saveInFlight)
-        root.finishSave(1)
-      else if (!saveProcess.running)
-        root.pumpSave()
+      if (saveProcess.running)
+        return
+      Qt.callLater(function() {
+        if (saveProcess.running)
+          return
+        if (root.saveInFlight)
+          root.finishSave(1)
+        else
+          root.pumpSave()
+      })
     }
   }
 

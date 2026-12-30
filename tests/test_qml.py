@@ -177,6 +177,7 @@ class QmlApiTests(unittest.TestCase):
         self.assertIn("saveQueue", source)
         self.assertIn("onRunningChanged", source)
         self.assertIn("saveProcess.exec", source)
+        self.assertIn("Qt.callLater", source)
         self.assertIn("takePopupFocus", source)
         self.assertIn('text: "Check now"', source)
         self.assertIn('text: "Update / Approve"', source)
