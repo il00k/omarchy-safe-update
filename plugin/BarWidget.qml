@@ -63,10 +63,10 @@ BarWidget {
     var label = data.label || ""
     if (phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Needs attention" || label === "Status unavailable")
       return "error"
-    if (data.retry_needed || phase === "waiting")
-      return "retry"
     if (phase === "paused" || phase === "checking" || phase === "cancelled")
       return "current"
+    if (data.retry_needed || phase === "waiting")
+      return "retry"
     if (phase === "ready" || phase === "installing" || phase === "health" || (data.package_count || 0) > 0)
       return "updates"
     return "current"

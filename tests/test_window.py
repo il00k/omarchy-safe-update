@@ -23,6 +23,7 @@ class IconStateTests(unittest.TestCase):
         self.assertEqual(icon_state({"phase": "idle", "label": "No system updates", "package_count": 0}), "current")
         self.assertEqual(icon_state({"phase": "paused", "label": "Paused", "package_count": 3}), "current")
         self.assertEqual(icon_state({"phase": "checking", "label": "Checking", "package_count": 2}), "current")
+        self.assertEqual(icon_state({"phase": "paused", "label": "Paused", "retry_needed": True, "package_count": 3}), "current")
 
 
 class StatusPayloadTests(unittest.TestCase):
@@ -91,6 +92,18 @@ class ConfigSetTests(unittest.TestCase):
             self.assertTrue(flag.exists())
             self.assertEqual(cfg["schedule"]["on_calendar"], "*-*-* 10:00:00")
 
+    def test_failed_schedule_apply_can_be_retried(self) -> None:
+        from osu.config import ConfigError, save_values
+        from osu.paths import config_file
+
+        with TempHome():
+            save_values({"schedule.on_calendar": "*-*-* 09:00:00"})
+            with patch("osu.timer.apply_schedule", return_value=(False, "timer apply failed")):
+                with self.assertRaises(ConfigError):
+                    save_values({"schedule.on_calendar": "*-*-* 11:00:00"})
+            self.assertEqual(load()["schedule"]["on_calendar"], "*-*-* 09:00:00")
+            self.assertIn("09:00:00", config_file().read_text(encoding="utf-8"))
+
     def test_invalid_batch_save_changes_nothing(self) -> None:
         from osu.config import ConfigError, save_values
 
@@ -108,6 +121,15 @@ class ConfigSetTests(unittest.TestCase):
                 self.assertEqual(load()["mode"], "notify")
             finally:
                 os.environ.pop("OSU_SKIP_SYSTEMCTL", None)
+
+
+class SuccessNoticeTests(unittest.TestCase):
+    def test_finished_update_keeps_plugin_notices(self) -> None:
+        from osu.flow import _kept_notices
+
+        kept = _kept_notices({"categories": {"system": ["linux"], "plugins": ["example.plugin"], "themes": []}})
+        self.assertEqual(kept["system"], [])
+        self.assertEqual(kept["plugins"], ["example.plugin"])
 
 
 class LaunchTests(unittest.TestCase):

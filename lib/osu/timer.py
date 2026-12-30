@@ -141,6 +141,18 @@ def timers_allowed() -> bool:
     return not timers_disabled_flag().exists()
 
 
+def schedule_differs(cfg: dict[str, Any]) -> bool:
+    """True when the managed timer file does not match the saved schedule."""
+    path = unit_paths()[TIMER]
+    if not path.is_file() or not is_managed(path):
+        return True
+    wanted = f"OnCalendar={cfg['schedule']['on_calendar']}"
+    try:
+        return wanted not in path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return True
+
+
 def apply_schedule(cfg: dict[str, Any], *, enable: bool = True, runner: Runner = run) -> tuple[bool, str]:
     write_units(cfg)
     reload = systemctl(["daemon-reload"], runner)

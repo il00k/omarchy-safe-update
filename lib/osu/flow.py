@@ -543,11 +543,19 @@ def _install(
     notify.send(cfg, "Update finished", "Health checks passed.", event="done", runner=runner)
     _clear_cancel_flag()
     firmware_pending = int(state.get("firmware_pending") or 0)
+    leftover = _kept_notices(state)
+    notice_bits = []
+    if leftover.get("plugins"):
+        notice_bits.append(_held_note(len(leftover["plugins"]), "plugin"))
+    if leftover.get("themes"):
+        notice_bits.append(_held_note(len(leftover["themes"]), "theme"))
     if firmware_pending:
         detail = (
             "The last update finished and health checks passed. "
             f"{firmware_pending} firmware update(s) still need: omarchy update firmware"
         )
+        if notice_bits:
+            detail = detail + " " + " ".join(notice_bits)
         return _set(
             state,
             phase="idle",
@@ -555,27 +563,37 @@ def _install(
             label="Notices",
             detail=detail,
             packages=[],
-            categories={},
+            categories=_kept_notices(state),
             pending_count=0,
             approved_at="",
             last_result="ok",
             waiting_for=[],
             retry_needed=False,
         )
+    detail = "The last update finished and health checks passed."
+    if notice_bits:
+        detail = detail + " " + " ".join(notice_bits)
     return _set(
         state,
         phase="idle",
         color="gray",
-        label="No updates",
-        detail="The last update finished and health checks passed.",
+        label="Notices" if notice_bits else "No updates",
+        detail=detail,
         packages=[],
-        categories={},
+        categories=leftover,
         pending_count=0,
         approved_at="",
         last_result="ok",
         waiting_for=[],
         retry_needed=False,
     )
+
+
+def _kept_notices(state: dict[str, Any]) -> dict[str, Any]:
+    """Keep notify-only lists after a system update. Those items were not installed."""
+    categories = dict(state.get("categories") or {})
+    categories["system"] = []
+    return categories
 
 
 def _clear_cancel_flag() -> None:

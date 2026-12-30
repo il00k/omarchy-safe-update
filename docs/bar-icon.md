@@ -37,7 +37,7 @@ Approving does not skip Omarchy's own update. After you confirm, a terminal open
 
 | Click | What it does |
 | --- | --- |
-| Left click | Opens or closes the status window. |
+| Left click | Opens the status window, or focuses it if it is already open. |
 | Right click | Cancels if installation has not started. |
 | Middle click | Checks for updates now. |
 

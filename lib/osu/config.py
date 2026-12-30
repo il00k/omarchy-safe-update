@@ -391,17 +391,28 @@ def save_values(updates: dict[str, str]) -> dict[str, Any]:
     for key, value in updates.items():
         if _assign(cfg, key, value):
             schedule_changed = True
+    previous = config_file().read_text(encoding="utf-8") if config_file().is_file() else None
     saved = save(cfg)
-    if schedule_changed:
-        from osu import timer
+    from osu import timer
 
+    if schedule_changed or timer.schedule_differs(saved):
         try:
             ok, detail = timer.apply_schedule(saved, enable=timer.timers_allowed())
         except (FileExistsError, TimeoutError) as exc:
+            _restore_config_text(previous)
             raise ConfigError(str(exc)) from exc
         if not ok:
+            _restore_config_text(previous)
             raise ConfigError(detail or "could not apply the new schedule")
     return saved
+
+
+def _restore_config_text(previous: str | None) -> None:
+    from osu.atomic import write_text
+
+    if previous is None:
+        return
+    write_text(config_file(), previous, mode=0o600)
 
 
 def set_value(key: str, value: str) -> dict[str, Any]:

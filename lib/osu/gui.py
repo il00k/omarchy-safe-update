@@ -254,7 +254,25 @@ def run_window() -> int:
     tk.Button(actions, text="Settings", command=show_settings, bg=bg, fg=fg, activebackground=bg, activeforeground=fg).pack(side="left", padx=(0, 8))
     tk.Button(actions, text="Close", command=root.destroy, bg=bg, fg=fg, activebackground=bg, activeforeground=fg).pack(side="right")
 
+    seen = {"stamp": ""}
+
+    def watch() -> None:
+        from osu.paths import config_file, status_file
+
+        stamps = []
+        for path in (status_file(), config_file()):
+            try:
+                stamps.append(str(path.stat().st_mtime_ns))
+            except OSError:
+                stamps.append("")
+        stamp = "|".join(stamps)
+        if stamp != seen["stamp"]:
+            seen["stamp"] = stamp
+            refresh()
+        root.after(1500, watch)
+
     refresh()
+    watch()
     root.mainloop()
     return 0
 
