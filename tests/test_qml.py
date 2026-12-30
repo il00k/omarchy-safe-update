@@ -269,6 +269,49 @@ class QmlApiTests(unittest.TestCase):
         for glyph in ("●", "▲", "◆", "■"):
             self.assertIn(glyph, source)
 
+    def test_right_pane_view_isolation_and_narrow_layouts(self) -> None:
+        source = WIDGET.read_text(encoding="utf-8")
+
+        # Status hero and confirm card stay hidden on Settings and Help views.
+        hero_match = re.search(r"id:\s*statusHero\b.*?\n\s*height:", source, re.DOTALL)
+        self.assertIsNotNone(hero_match)
+        assert hero_match is not None
+        self.assertIn("visible: !root.settingsOpen && !root.helpOpen", hero_match.group(0))
+        self.assertIn("visible: root.confirming && !root.settingsOpen && !root.helpOpen", source)
+
+        # Action note renders after settingsBlock and helpBlock and is scoped to its view.
+        self.assertIn("function showActionNote()", source)
+        self.assertIn("visible: root.showActionNote()", source)
+        self.assertGreater(source.index("visible: root.showActionNote()"), source.index("id: settingsBlock"))
+        self.assertGreater(source.index("visible: root.showActionNote()"), source.index("id: helpBlock"))
+
+        # Scroll position stays clamped when content shrinks or resizes.
+        self.assertIn("function clampScroll()", source)
+        self.assertIn("onContentHeightChanged: clampScroll()", source)
+        self.assertIn("onHeightChanged: clampScroll()", source)
+
+        # High contrast darkens light themes and lightens dark themes.
+        self.assertIn("function isLightSurface(", source)
+        self.assertIn("Qt.darker(text,", source)
+        self.assertIn("Qt.lighter(text,", source)
+
+        # Schedule badge stacks or elides prefix without hiding the time or overlapping heading.
+        self.assertIn("id: scheduleHeader", source)
+        self.assertIn("id: schedulePrefixLabel", source)
+        self.assertIn("scheduleHeader.stacked", source)
+        self.assertIn("Math.min(implicitWidth, scheduleHeader.width)", source)
+
+        # ActionButton constrains labelText width so fixed-width buttons elide instead of overflowing.
+        self.assertIn("readonly property real maxLabelWidth:", source)
+        self.assertIn("width: Math.min(Math.ceil(implicitWidth), action.maxLabelWidth)", source)
+        self.assertIn("id: checkGlyph", source)
+
+        # Progress rows stack when narrow and constrain both meta text and state pill.
+        self.assertIn("id: progressRow", source)
+        self.assertIn("progressRow.stacked", source)
+        self.assertIn("width: Math.min(implicitWidth, progressRow.width)", source)
+        self.assertIn("id: stateLabelText", source)
+
     def test_lint_rejects_commons_without_namespace_import(self) -> None:
         broken = """
 import qs.Commons

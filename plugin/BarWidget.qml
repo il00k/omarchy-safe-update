@@ -166,10 +166,27 @@ BarWidget {
     return Math.max(13, root.bodySize() - 2)
   }
 
+  function isLightSurface(c) {
+    return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) > 0.5
+  }
+
   function primaryTextColor() {
-    if (root.look().high_contrast)
-      return Qt.lighter(Commons.Color.popups.text, 1.18)
-    return Commons.Color.popups.text
+    var text = Commons.Color.popups.text
+    if (!root.look().high_contrast)
+      return text
+    if (root.isLightSurface(Commons.Color.popups.background))
+      return Qt.darker(text, 1.35)
+    return Qt.lighter(text, 1.18)
+  }
+
+  function showActionNote() {
+    if (root.actionNote === "")
+      return false
+    if (root.actionNote === "Settings saved." || root.actionNote === "Settings were not saved.")
+      return root.settingsOpen
+    if (root.helpOpen || root.settingsOpen)
+      return false
+    return true
   }
 
   function secondaryTextColor() {
@@ -997,8 +1014,13 @@ BarWidget {
     signal clicked()
     readonly property color accentTone: root.accentColor()
     readonly property bool highContrast: root.look().high_contrast
-    implicitWidth: Math.max(88, labelRow.implicitWidth + 28)
+    readonly property real leftInset: action.alignLeft ? (action.chosen ? 14 : 12) : 12
+    readonly property real rightInset: 12
+    readonly property real checkExtra: checkGlyph.visible ? (Math.ceil(checkGlyph.implicitWidth) + labelRow.spacing) : 0
+    readonly property real maxLabelWidth: Math.max(0, action.width - action.leftInset - action.rightInset - action.checkExtra)
+    implicitWidth: Math.max(88, Math.ceil(labelText.implicitWidth) + action.checkExtra + action.leftInset + action.rightInset + 4)
     implicitHeight: Math.max(36, labelText.implicitHeight + 16)
+    clip: true
     radius: 8
     opacity: actionEnabled ? 1 : 0.42
     scale: actionMouse.pressed && action.actionEnabled && !root.look().reduced_motion ? 0.985 : 1
@@ -1037,10 +1059,11 @@ BarWidget {
       id: labelRow
       anchors.verticalCenter: parent.verticalCenter
       anchors.left: action.alignLeft ? parent.left : undefined
-      anchors.leftMargin: action.alignLeft ? (action.chosen ? 14 : 12) : 0
+      anchors.leftMargin: action.alignLeft ? action.leftInset : 0
       anchors.horizontalCenter: action.alignLeft ? undefined : parent.horizontalCenter
       spacing: 6
       Text {
+        id: checkGlyph
         visible: action.showCheck && action.chosen
         textFormat: Text.PlainText
         text: "✓"
@@ -1052,6 +1075,7 @@ BarWidget {
       }
       Text {
         id: labelText
+        width: Math.min(Math.ceil(implicitWidth), action.maxLabelWidth)
         text: action.label
         textFormat: Text.PlainText
         color: action.quiet ? root.secondaryTextColor() : root.primaryTextColor()
@@ -1373,6 +1397,8 @@ BarWidget {
             root.settingsOpen = false
             root.helpOpen = false
             root.confirming = true
+            if (root.actionNote === "Settings saved." || root.actionNote === "Settings were not saved.")
+              root.actionNote = ""
           }
         }
         Rectangle {
@@ -1389,6 +1415,8 @@ BarWidget {
             root.confirming = false
             root.helpOpen = false
             root.settingsOpen = !root.settingsOpen
+            if (root.actionNote === "Settings saved." || root.actionNote === "Settings were not saved.")
+              root.actionNote = ""
           }
         }
         ActionButton {
@@ -1400,6 +1428,8 @@ BarWidget {
             root.confirming = false
             root.settingsOpen = false
             root.helpOpen = !root.helpOpen
+            if (root.actionNote === "Settings saved." || root.actionNote === "Settings were not saved.")
+              root.actionNote = ""
           }
         }
         Rectangle {
@@ -1445,6 +1475,15 @@ BarWidget {
         contentHeight: column.implicitHeight + 24
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        function clampScroll() {
+          var maxY = Math.max(0, contentHeight - height)
+          if (contentY > maxY)
+            contentY = maxY
+          else if (contentY < 0)
+            contentY = 0
+        }
+        onContentHeightChanged: clampScroll()
+        onHeightChanged: clampScroll()
 
         Column {
           id: column
@@ -1453,13 +1492,14 @@ BarWidget {
 
           Rectangle {
             id: statusHero
+            visible: !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
             color: root.surfaceFill()
             border.width: root.look().high_contrast ? 1.5 : 1
             border.color: root.look().high_contrast ? root.surfaceBorder() : Qt.rgba(root.statusColor().r, root.statusColor().g, root.statusColor().b, 0.34)
             implicitHeight: heroColumn.implicitHeight + 20
-            height: implicitHeight
+            height: visible ? implicitHeight : 0
 
             Rectangle {
               anchors.left: parent.left
@@ -1533,7 +1573,7 @@ BarWidget {
           }
 
           Rectangle {
-            visible: root.confirming
+            visible: root.confirming && !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
             color: Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.16 : 0.09)
@@ -1698,15 +1738,23 @@ BarWidget {
                 Repeater {
                   model: root.progressRows()
                   Item {
+                    id: progressRow
                     width: parent.width
-                    implicitHeight: Math.max(itemLeftText.implicitHeight, itemRightRow.implicitHeight)
+                    readonly property real metaNaturalWidth: itemMetaText.visible ? (Math.ceil(itemMetaText.implicitWidth) + 8) : 0
+                    readonly property real rightNaturalWidth: metaNaturalWidth + itemStatePill.implicitWidth
+                    readonly property bool stacked: Math.min(Math.ceil(itemLeftText.implicitWidth), 120) + rightNaturalWidth + 10 > width
+                    readonly property real secondRowHeight: Math.max(itemMetaText.visible ? itemMetaText.implicitHeight : 0, itemStatePill.implicitHeight)
+                    implicitHeight: stacked
+                      ? (itemLeftText.implicitHeight + 4 + secondRowHeight)
+                      : Math.max(itemLeftText.implicitHeight, secondRowHeight)
                     height: implicitHeight
                     Text {
                       id: itemLeftText
-                      anchors.left: parent.left
-                      anchors.right: itemRightRow.left
-                      anchors.rightMargin: 10
-                      anchors.verticalCenter: parent.verticalCenter
+                      x: 0
+                      y: progressRow.stacked ? 0 : Math.round((progressRow.height - implicitHeight) / 2)
+                      width: progressRow.stacked
+                        ? progressRow.width
+                        : Math.max(0, progressRow.width - progressRow.rightNaturalWidth - 10)
                       textFormat: Text.PlainText
                       text: modelData.name
                       color: root.primaryTextColor()
@@ -1714,52 +1762,67 @@ BarWidget {
                       font.pixelSize: root.bodySize()
                       elide: Text.ElideRight
                     }
-                    Row {
-                      id: itemRightRow
-                      anchors.right: parent.right
-                      anchors.verticalCenter: parent.verticalCenter
-                      spacing: 8
+                    Text {
+                      id: itemMetaText
+                      visible: modelData.meta !== ""
+                      x: progressRow.stacked
+                        ? 0
+                        : Math.max(0, itemStatePill.x - width - 8)
+                      y: progressRow.stacked
+                        ? (itemLeftText.implicitHeight + 4 + Math.round((progressRow.secondRowHeight - implicitHeight) / 2))
+                        : Math.round((progressRow.height - implicitHeight) / 2)
+                      width: progressRow.stacked
+                        ? Math.max(0, itemStatePill.x - 8)
+                        : Math.min(Math.ceil(implicitWidth), Math.max(0, itemStatePill.x - 8))
+                      textFormat: Text.PlainText
+                      text: modelData.meta
+                      color: root.secondaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      elide: Text.ElideRight
+                    }
+                    Rectangle {
+                      id: itemStatePill
+                      radius: 999
+                      clip: true
+                      implicitWidth: Math.ceil(stateGlyphText.implicitWidth + stateLabelText.implicitWidth) + 19
+                      implicitHeight: Math.max(stateGlyphText.implicitHeight, stateLabelText.implicitHeight) + 4
+                      width: Math.min(implicitWidth, progressRow.width)
+                      height: implicitHeight
+                      x: Math.max(0, progressRow.width - width)
+                      y: progressRow.stacked
+                        ? (itemLeftText.implicitHeight + 4 + Math.round((progressRow.secondRowHeight - implicitHeight) / 2))
+                        : Math.round((progressRow.height - implicitHeight) / 2)
+                      readonly property color pillTone: root.progressStateColor(modelData.state)
+                      color: Qt.rgba(pillTone.r, pillTone.g, pillTone.b, root.look().high_contrast ? 0.24 : 0.14)
+                      border.width: 1
+                      border.color: Qt.rgba(pillTone.r, pillTone.g, pillTone.b, root.look().high_contrast ? 0.85 : 0.55)
                       Text {
-                        visible: modelData.meta !== ""
+                        id: stateGlyphText
+                        anchors.left: parent.left
+                        anchors.leftMargin: 7
+                        anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
-                        text: modelData.meta
-                        color: root.secondaryTextColor()
+                        text: root.progressStateGlyph(modelData.state)
+                        color: itemStatePill.pillTone
                         font.family: Style.font.family
                         font.pixelSize: root.smallSize()
-                        anchors.verticalCenter: parent.verticalCenter
+                        font.bold: true
                       }
-                      Rectangle {
-                        radius: 999
-                        implicitWidth: statePillRow.implicitWidth + 14
-                        implicitHeight: statePillRow.implicitHeight + 4
-                        width: implicitWidth
-                        height: implicitHeight
+                      Text {
+                        id: stateLabelText
+                        anchors.left: stateGlyphText.right
+                        anchors.leftMargin: 5
+                        anchors.right: parent.right
+                        anchors.rightMargin: 7
                         anchors.verticalCenter: parent.verticalCenter
-                        readonly property color pillTone: root.progressStateColor(modelData.state)
-                        color: Qt.rgba(pillTone.r, pillTone.g, pillTone.b, root.look().high_contrast ? 0.24 : 0.14)
-                        border.width: 1
-                        border.color: Qt.rgba(pillTone.r, pillTone.g, pillTone.b, root.look().high_contrast ? 0.85 : 0.55)
-                        Row {
-                          id: statePillRow
-                          anchors.centerIn: parent
-                          spacing: 5
-                          Text {
-                            textFormat: Text.PlainText
-                            text: root.progressStateGlyph(modelData.state)
-                            color: parent.parent.pillTone
-                            font.family: Style.font.family
-                            font.pixelSize: root.smallSize()
-                            font.bold: true
-                          }
-                          Text {
-                            textFormat: Text.PlainText
-                            text: modelData.state
-                            color: root.primaryTextColor()
-                            font.family: Style.font.family
-                            font.pixelSize: root.smallSize()
-                            font.bold: true
-                          }
-                        }
+                        textFormat: Text.PlainText
+                        text: modelData.state
+                        color: root.primaryTextColor()
+                        font.family: Style.font.family
+                        font.pixelSize: root.smallSize()
+                        font.bold: true
+                        elide: Text.ElideRight
                       }
                     }
                   }
@@ -1798,42 +1861,6 @@ BarWidget {
             heading: "Theme updates"
             items: root.themeItems()
             emptyText: "No theme updates are listed."
-          }
-
-          Rectangle {
-            visible: root.actionNote !== ""
-            width: parent.width
-            radius: 8
-            color: root.surfaceFill()
-            border.width: 1
-            border.color: root.surfaceBorder()
-            implicitHeight: actionNoteText.implicitHeight + 16
-            height: visible ? implicitHeight : 0
-            Rectangle {
-              anchors.left: parent.left
-              anchors.leftMargin: 5
-              anchors.top: parent.top
-              anchors.topMargin: 6
-              anchors.bottom: parent.bottom
-              anchors.bottomMargin: 6
-              width: 3
-              radius: 2
-              color: root.accentColor()
-            }
-            Text {
-              id: actionNoteText
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              anchors.leftMargin: 16
-              anchors.rightMargin: 12
-              textFormat: Text.PlainText
-              text: root.actionNote
-              color: root.primaryTextColor()
-              font.family: Style.font.family
-              font.pixelSize: root.smallSize()
-              wrapMode: Text.Wrap
-            }
           }
 
           Column {
@@ -1930,37 +1957,64 @@ BarWidget {
                 anchors.topMargin: 10
                 spacing: 8
                 Item {
+                  id: scheduleHeader
                   width: parent.width
-                  implicitHeight: Math.max(scheduleHeading.implicitHeight, scheduleBadge.implicitHeight)
+                  readonly property string prefixLabel: root.scheduleParts().prefix === "*-*-*" ? "Daily" : root.scheduleParts().prefix
+                  readonly property string timeLabel: " · " + root.scheduleText()
+                  readonly property bool stacked: Math.ceil(scheduleHeading.implicitWidth) + scheduleBadge.implicitWidth + 10 > width
+                  implicitHeight: stacked
+                    ? (scheduleHeading.implicitHeight + 6 + scheduleBadge.implicitHeight)
+                    : Math.max(scheduleHeading.implicitHeight, scheduleBadge.implicitHeight)
                   height: implicitHeight
                   Text {
                     id: scheduleHeading
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
+                    x: 0
+                    y: scheduleHeader.stacked ? 0 : Math.round((scheduleHeader.height - implicitHeight) / 2)
+                    width: scheduleHeader.stacked ? scheduleHeader.width : Math.max(0, scheduleBadge.x - 10)
                     textFormat: Text.PlainText
                     text: "Schedule"
                     color: root.primaryTextColor()
                     font.family: Style.font.family
                     font.pixelSize: root.bodySize()
                     font.bold: true
+                    elide: Text.ElideRight
                   }
                   Rectangle {
                     id: scheduleBadge
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
                     radius: 999
-                    implicitWidth: scheduleTimeLabel.implicitWidth + 16
-                    implicitHeight: scheduleTimeLabel.implicitHeight + 6
-                    width: implicitWidth
+                    clip: true
+                    implicitWidth: Math.ceil(schedulePrefixLabel.implicitWidth + scheduleTimeLabel.implicitWidth) + 16
+                    implicitHeight: Math.max(schedulePrefixLabel.implicitHeight, scheduleTimeLabel.implicitHeight) + 6
+                    width: Math.min(implicitWidth, scheduleHeader.width)
                     height: implicitHeight
+                    x: scheduleHeader.stacked ? 0 : Math.max(0, scheduleHeader.width - width)
+                    y: scheduleHeader.stacked
+                      ? (scheduleHeading.implicitHeight + 6)
+                      : Math.round((scheduleHeader.height - implicitHeight) / 2)
                     color: Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.24 : 0.14)
                     border.width: 1
                     border.color: root.accentColor()
                     Text {
-                      id: scheduleTimeLabel
-                      anchors.centerIn: parent
+                      id: schedulePrefixLabel
+                      anchors.left: parent.left
+                      anchors.leftMargin: 8
+                      anchors.right: scheduleTimeLabel.left
+                      anchors.verticalCenter: parent.verticalCenter
                       textFormat: Text.PlainText
-                      text: (root.scheduleParts().prefix === "*-*-*" ? "Daily · " : (root.scheduleParts().prefix + " · ")) + root.scheduleText()
+                      text: scheduleHeader.prefixLabel
+                      color: root.primaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      font.bold: true
+                      elide: Text.ElideRight
+                    }
+                    Text {
+                      id: scheduleTimeLabel
+                      anchors.right: parent.right
+                      anchors.rightMargin: 8
+                      anchors.verticalCenter: parent.verticalCenter
+                      textFormat: Text.PlainText
+                      text: scheduleHeader.timeLabel
                       color: root.primaryTextColor()
                       font.family: Style.font.family
                       font.pixelSize: root.smallSize()
@@ -2226,6 +2280,42 @@ BarWidget {
                 label: "Back"
                 onClicked: root.helpOpen = false
               }
+            }
+          }
+
+          Rectangle {
+            visible: root.showActionNote()
+            width: parent.width
+            radius: 8
+            color: root.surfaceFill()
+            border.width: 1
+            border.color: root.surfaceBorder()
+            implicitHeight: actionNoteText.implicitHeight + 16
+            height: visible ? implicitHeight : 0
+            Rectangle {
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 6
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 6
+              width: 3
+              radius: 2
+              color: root.accentColor()
+            }
+            Text {
+              id: actionNoteText
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: 16
+              anchors.rightMargin: 12
+              textFormat: Text.PlainText
+              text: root.actionNote
+              color: root.primaryTextColor()
+              font.family: Style.font.family
+              font.pixelSize: root.smallSize()
+              wrapMode: Text.Wrap
             }
           }
         }
