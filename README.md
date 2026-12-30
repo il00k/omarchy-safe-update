@@ -10,9 +10,9 @@ Full guides live in [`docs/`](docs/README.md). The GitHub Wiki mirrors the same 
 
 - [Getting started](docs/getting-started.md) — install, first check, approving an update, uninstall
 - [Configuration](docs/configuration.md) — every setting, its default, and an example
-- [Profiles](docs/profiles.md) — single laptop, developer, multi-machine, gamer
+- [Profiles](docs/profiles.md) — single laptop, developer, multi-machine, gamer, Ryan's setup
 - [Wait-while conditions and health checks](docs/wait-and-health.md)
-- [Bar icon](docs/bar-icon.md) — what blue, orange, and gray mean
+- [Bar icon](docs/bar-icon.md) — theme colors by default, optional colorblind-safe palette, labels, and shapes
 - [Rollback and recovery](docs/rollback.md)
 - [Security model](docs/security-model.md)
 - [Troubleshooting and FAQ](docs/troubleshooting.md)
@@ -51,7 +51,7 @@ omarchy-safe-update status
 omarchy-safe-update check
 ```
 
-On current Omarchy, a Safe Update icon appears on the bar. Blue means updates are ready, orange means something needs attention, and gray means idle, paused, or not checked yet. The label is always shown, so you do not have to rely on color.
+On current Omarchy, a Safe Update icon appears on the bar. By default it follows your Omarchy theme colors, shows a text label, and uses a different shape for each state. You can switch to the colorblind-safe blue/orange/gray palette and the other look settings in `[accessibility]` in the config file. See [Bar icon](docs/bar-icon.md).
 
 If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
 
@@ -81,6 +81,7 @@ Example profiles live in `share/profiles/`:
 - `developer.toml` — wait for coding tools and a local database port
 - `gamer.toml` — wait for games, launchers, and recording
 - `multi-machine.toml` — staging across computers is not in this version
+- `ryan.toml` — Example: Ryan's setup, with the colorblind-safe palette on
 
 Copy a profile over your config if you want that starting point, then edit anything you like.
 

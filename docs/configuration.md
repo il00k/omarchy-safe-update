@@ -184,6 +184,35 @@ Port checks may only target this computer (`127.0.0.1`, `::1`, or `localhost`). 
 | --- | --- | --- |
 | `desktop` | `true` | Show desktop notices. |
 
+## `[accessibility]`
+
+These settings change how status looks and how notices read. They do not change when updates install.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `color_palette` | `"theme"` | `theme` follows your Omarchy theme colors. `colorblind-safe` uses blue, orange, and gray. More palettes can be added later. |
+| `status_text_labels` | `true` | Show words beside the icon. Leave this on unless you want a compact bar. |
+| `high_contrast` | `false` | Use stronger contrast on the bar status. |
+| `distinct_shapes` | `true` | Use a different shape for ready, attention, and idle, so status does not depend on color alone. |
+| `large_text` | `false` | Use larger text on the bar status. |
+| `plain_notifications` | `true` | Use plain sentences in desktop notices. Notices never rely on emoji alone. |
+| `reduced_motion` | `false` | Do not pulse the icon while a check is running. |
+
+On current Omarchy, the bar widget also lists these look settings in the plugin settings when the shell shows them. The config file remains the lasting copy.
+
+Example:
+
+```toml
+[accessibility]
+color_palette = "theme"
+status_text_labels = true
+high_contrast = false
+distinct_shapes = true
+large_text = false
+plain_notifications = true
+reduced_motion = false
+```
+
 ## `[disk]`
 
 | Setting | Default | What it does |

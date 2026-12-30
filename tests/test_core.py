@@ -97,6 +97,96 @@ class StatusTests(unittest.TestCase):
         self.assertIn(status["color"], {"blue", "orange", "gray"})
 
 
+class AccessibilityTests(unittest.TestCase):
+    def _write(self, env: TempHome, body: str) -> None:
+        path = env.home / ".config" / "omarchy-safe-update" / "config.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+
+    def test_default_palette_follows_theme(self) -> None:
+        self.assertEqual(DEFAULTS["accessibility"]["color_palette"], "theme")
+        self.assertTrue(DEFAULTS["accessibility"]["status_text_labels"])
+
+    def test_colorblind_palette_toggle(self) -> None:
+        with TempHome() as env:
+            self._write(env, '[accessibility]\ncolor_palette = "colorblind-safe"\n')
+            self.assertEqual(load()["accessibility"]["color_palette"], "colorblind-safe")
+
+    def test_rejects_unknown_palette(self) -> None:
+        with TempHome() as env:
+            self._write(env, '[accessibility]\ncolor_palette = "neon"\n')
+            with self.assertRaises(Exception):
+                load()
+
+    def test_status_text_labels_toggle(self) -> None:
+        from osu.accessibility import bar_text, settings
+
+        with TempHome() as env:
+            self._write(env, "[accessibility]\nstatus_text_labels = false\ndistinct_shapes = true\n")
+            look = settings(load())
+            self.assertFalse(look["status_text_labels"])
+            self.assertEqual(bar_text("Updates ready", "blue", look), "▲")
+
+    def test_high_contrast_toggle(self) -> None:
+        with TempHome() as env:
+            self._write(env, "[accessibility]\nhigh_contrast = true\n")
+            self.assertTrue(load()["accessibility"]["high_contrast"])
+
+    def test_distinct_shapes_toggle(self) -> None:
+        from osu.accessibility import bar_text, settings
+
+        with TempHome() as env:
+            self._write(env, "[accessibility]\ndistinct_shapes = false\nstatus_text_labels = true\n")
+            look = settings(load())
+            self.assertFalse(look["distinct_shapes"])
+            self.assertEqual(bar_text("Updates ready", "blue", look), "Updates ready")
+
+    def test_large_text_toggle(self) -> None:
+        with TempHome() as env:
+            self._write(env, "[accessibility]\nlarge_text = true\n")
+            self.assertTrue(load()["accessibility"]["large_text"])
+
+    def test_plain_notifications_toggle(self) -> None:
+        from osu.accessibility import notification_text, settings
+
+        with TempHome() as env:
+            self._write(env, "[accessibility]\nplain_notifications = true\n")
+            headline, body = notification_text("Updates ready", "3 packages are waiting", settings(load()))
+            self.assertTrue(headline.startswith("Safe Update:"))
+            self.assertTrue(body.endswith("."))
+            self._write(env, "[accessibility]\nplain_notifications = false\n")
+            headline, body = notification_text("Updates ready", "3 packages are waiting", settings(load()))
+            self.assertEqual(headline, "Updates ready")
+
+    def test_reduced_motion_toggle(self) -> None:
+        with TempHome() as env:
+            self._write(env, "[accessibility]\nreduced_motion = true\n")
+            self.assertTrue(load()["accessibility"]["reduced_motion"])
+
+    def test_ryan_profile_enables_colorblind_palette(self) -> None:
+        path = Path(__file__).resolve().parents[1] / "share" / "profiles" / "ryan.toml"
+        with TempHome() as env:
+            dest = env.home / ".config" / "omarchy-safe-update" / "config.toml"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+            cfg = load()
+            self.assertEqual(cfg["accessibility"]["color_palette"], "colorblind-safe")
+            self.assertTrue(cfg["accessibility"]["status_text_labels"])
+
+    def test_status_json_includes_accessibility(self) -> None:
+        from osu.cli import main
+        from io import StringIO
+        from unittest.mock import patch
+
+        with TempHome():
+            buf = StringIO()
+            with patch("sys.stdout", buf):
+                self.assertEqual(main(["status", "--json"]), 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["accessibility"]["color_palette"], "theme")
+            self.assertIn("bar_text", payload)
+
+
 class TimerTests(unittest.TestCase):
     def test_refuses_foreign_unit(self) -> None:
         with TempHome() as env:

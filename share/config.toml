@@ -57,6 +57,15 @@ block_on_urgent = true
 [notifications]
 desktop = true
 
+[accessibility]
+color_palette = "theme"
+status_text_labels = true
+high_contrast = false
+distinct_shapes = true
+large_text = false
+plain_notifications = true
+reduced_motion = false
+
 [disk]
 min_free_gb = 10
 

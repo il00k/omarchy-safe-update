@@ -71,6 +71,15 @@ DEFAULTS: dict[str, Any] = {
     "notifications": {
         "desktop": True,
     },
+    "accessibility": {
+        "color_palette": "theme",
+        "status_text_labels": True,
+        "high_contrast": False,
+        "distinct_shapes": True,
+        "large_text": False,
+        "plain_notifications": True,
+        "reduced_motion": False,
+    },
     "disk": {
         "min_free_gb": 10,
     },
@@ -244,6 +253,20 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     cfg["notifications"]["desktop"] = _as_bool(
         cfg["notifications"].get("desktop", True), "notifications.desktop"
     )
+    access = cfg["accessibility"]
+    palette = access.get("color_palette", "theme")
+    if palette not in {"theme", "colorblind-safe"}:
+        raise ConfigError('accessibility.color_palette must be "theme" or "colorblind-safe"')
+    access["color_palette"] = palette
+    for key in (
+        "status_text_labels",
+        "high_contrast",
+        "distinct_shapes",
+        "large_text",
+        "plain_notifications",
+        "reduced_motion",
+    ):
+        access[key] = _as_bool(access.get(key, DEFAULTS["accessibility"][key]), f"accessibility.{key}")
     cfg["disk"]["min_free_gb"] = _as_int(
         cfg["disk"].get("min_free_gb", 10), "disk.min_free_gb", 1, 500
     )

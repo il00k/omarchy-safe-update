@@ -13,3 +13,4 @@ First version of Omarchy Safe Update.
 - Profiles for a single laptop, developer, gamer, and multi-machine note.
 - Documentation in `docs/`, plus security, contributing, and repository templates.
 - Firmware stays a separate Omarchy step. Metered checks accept ordinary `nmcli` output. Cancel, pause, category updates, and config restore fail closed instead of reporting a false success.
+- Accessibility look settings are optional. The default palette follows the Omarchy theme. Colorblind-safe blue/orange/gray, labels, shapes, contrast, larger text, plain notifications, and reduced motion can be toggled.

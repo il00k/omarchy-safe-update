@@ -22,12 +22,27 @@ def _cfg():
 
 
 def cmd_status(args: argparse.Namespace) -> int:
+    from osu.accessibility import bar_text, settings, tone_for
+
     state = load_state()
     status = public_status(state)
+    try:
+        look = settings(load())
+    except Exception:
+        look = settings({})
+    status["accessibility"] = look
+    status["tone"] = tone_for(status["color"])
+    status["bar_text"] = bar_text(status["label"], status["color"], look)
     if args.waybar:
+        classes = [status["color"] if status["color"] in {"blue", "orange", "gray"} else "gray"]
+        classes.append(look["color_palette"])
+        if look["high_contrast"]:
+            classes.append("high-contrast")
+        if look["large_text"]:
+            classes.append("large-text")
         payload = {
-            "text": status["label"],
-            "class": status["color"] if status["color"] in {"blue", "orange", "gray"} else "gray",
+            "text": status["bar_text"],
+            "class": " ".join(classes),
             "tooltip": status["detail"] or status["label"],
             "alt": status["phase"],
         }
@@ -185,6 +200,14 @@ def cmd_config(args: argparse.Namespace) -> int:
     if args.config_action == "show":
         print(f"mode = {cfg['mode']}")
         print(f"schedule.on_calendar = {cfg['schedule']['on_calendar']}")
+        access = cfg["accessibility"]
+        print(f"accessibility.color_palette = {access['color_palette']}")
+        print(f"accessibility.status_text_labels = {str(access['status_text_labels']).lower()}")
+        print(f"accessibility.high_contrast = {str(access['high_contrast']).lower()}")
+        print(f"accessibility.distinct_shapes = {str(access['distinct_shapes']).lower()}")
+        print(f"accessibility.large_text = {str(access['large_text']).lower()}")
+        print(f"accessibility.plain_notifications = {str(access['plain_notifications']).lower()}")
+        print(f"accessibility.reduced_motion = {str(access['reduced_motion']).lower()}")
         print(f"config file: {config_file()}")
         return 0
     return 0

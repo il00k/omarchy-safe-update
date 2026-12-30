@@ -10,7 +10,7 @@ cp ~/.local/share/omarchy-safe-update/share/profiles/developer.toml \
 omarchy-safe-update timer apply
 ```
 
-Every profile keeps `mode = "notify"`. Nothing installs until you approve.
+Every profile keeps `mode = "notify"`. Nothing installs until you approve. The profiles below include single laptop, developer, gamer, multi-machine, and Example: Ryan's setup.
 
 ## Single laptop
 
@@ -66,6 +66,20 @@ Keep each computer on notify-only and approve each one yourself. The profile exi
 multi_machine = false
 phone_approval = false
 ```
+
+## Example: Ryan's setup
+
+File: `ryan.toml`
+
+This is the owner's example setup:
+
+- notify only
+- colorblind-safe palette on (`blue` / `orange` / `gray`)
+- status text labels on
+- distinct shapes on
+- plain notifications on
+
+Copy `ryan.toml` if you want that look. Other accessibility toggles stay at their defaults unless you change them.
 
 ## After you copy a profile
 

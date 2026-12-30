@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from osu.accessibility import notification_text, settings
 from osu.quiet import should_notify
 from osu.runner import Result, run, which
 
@@ -20,8 +21,7 @@ def send(
 ) -> bool:
     if not should_notify(cfg, event):
         return False
-    headline = headline.replace("\n", " ")[:120]
-    body = body.replace("\n", " ")[:400]
+    headline, body = notification_text(headline, body, settings(cfg))
     if which("omarchy-notification-send"):
         result = runner(
             [

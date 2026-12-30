@@ -6,9 +6,9 @@ These pages are written in plain language. The GitHub Wiki mirrors the same page
 
 - [Getting started](getting-started.md) — install, first check, approving an update, uninstall
 - [Configuration](configuration.md) — every setting, its default, and an example
-- [Profiles](profiles.md) — single laptop, developer, multi-machine, gamer
+- [Profiles](profiles.md) — single laptop, developer, multi-machine, gamer, Ryan's setup
 - [Wait-while conditions and health checks](wait-and-health.md)
-- [Bar icon](bar-icon.md) — what blue, orange, and gray mean
+- [Bar icon](bar-icon.md) — theme colors by default, optional colorblind-safe palette, labels, and shapes
 - [Rollback and recovery](rollback.md)
 - [Security model](security-model.md)
 - [Troubleshooting and FAQ](troubleshooting.md)

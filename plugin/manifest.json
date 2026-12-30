@@ -12,9 +12,61 @@
   },
   "barWidget": {
     "displayName": "Safe Update",
-    "description": "Blue when updates are ready, orange when something needs attention, gray when idle or paused.",
+    "description": "Shows update status with a label, and optional color, shape, and contrast settings.",
     "category": "System",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "right",
+    "defaults": {
+      "colorPalette": "theme",
+      "statusTextLabels": true,
+      "highContrast": false,
+      "distinctShapes": true,
+      "largeText": false,
+      "reducedMotion": false
+    },
+    "schema": [
+      {
+        "key": "colorPalette",
+        "type": "string",
+        "label": "Color palette",
+        "description": "theme follows Omarchy colors. colorblind-safe uses blue, orange, and gray.",
+        "defaultValue": "theme"
+      },
+      {
+        "key": "statusTextLabels",
+        "type": "boolean",
+        "label": "Status text labels",
+        "description": "Show words beside the icon.",
+        "defaultValue": true
+      },
+      {
+        "key": "highContrast",
+        "type": "boolean",
+        "label": "High contrast",
+        "description": "Use stronger contrast on the bar status.",
+        "defaultValue": false
+      },
+      {
+        "key": "distinctShapes",
+        "type": "boolean",
+        "label": "Distinct shapes",
+        "description": "Use a different shape for each state, so status does not depend on color alone.",
+        "defaultValue": true
+      },
+      {
+        "key": "largeText",
+        "type": "boolean",
+        "label": "Larger text",
+        "description": "Use larger text on the bar status.",
+        "defaultValue": false
+      },
+      {
+        "key": "reducedMotion",
+        "type": "boolean",
+        "label": "Reduced motion",
+        "description": "Do not pulse the icon while a check is running.",
+        "defaultValue": false
+      }
+    ]
   }
 }

@@ -1,11 +1,34 @@
-#custom-omarchy-safe-update.blue {
+#custom-omarchy-safe-update.blue,
+#custom-omarchy-safe-update.ready {
+  color: inherit;
+}
+
+#custom-omarchy-safe-update.orange,
+#custom-omarchy-safe-update.attention {
+  color: inherit;
+}
+
+#custom-omarchy-safe-update.gray,
+#custom-omarchy-safe-update.idle {
+  color: inherit;
+}
+
+#custom-omarchy-safe-update.colorblind-safe.blue {
   color: #2f80ed;
 }
 
-#custom-omarchy-safe-update.orange {
+#custom-omarchy-safe-update.colorblind-safe.orange {
   color: #e8833a;
 }
 
-#custom-omarchy-safe-update.gray {
+#custom-omarchy-safe-update.colorblind-safe.gray {
   color: #8a8f98;
+}
+
+#custom-omarchy-safe-update.high-contrast {
+  font-weight: 700;
+}
+
+#custom-omarchy-safe-update.large-text {
+  font-size: 1.2em;
 }
