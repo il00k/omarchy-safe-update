@@ -67,6 +67,10 @@ def history_file() -> Path:
     return state_dir() / "history.jsonl"
 
 
+def progress_file() -> Path:
+    return state_dir() / "progress.json"
+
+
 def lock_file() -> Path:
     return state_dir() / "lock"
 

@@ -216,6 +216,8 @@ def fetch_arch_news(timeout: float = 10) -> list[str]:
 
 
 def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
+    from osu import progress
+
     cats = cfg["categories"]
     report: dict[str, Any] = {
         "system": [],
@@ -230,19 +232,25 @@ def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
         "errors": [],
         "news": [],
     }
+    progress.note_check_step("System packages", done=False)
     packages, error = check_system(runner)
     if error:
         report["errors"].append(error)
     report["system"] = packages
+    progress.note_check_step("System packages", done=not error, failed=bool(error))
+    progress.note_check_step("AUR packages", done=False)
     if cats.get("aur"):
         report["aur"] = check_aur(runner)
     else:
         pending_aur = check_aur(runner)
         report["aur_held"] = pending_aur
+    progress.note_check_step("AUR packages", done=True)
+    progress.note_check_step("Dev tools", done=False)
     if cats.get("mise"):
         report["mise"] = check_mise(runner)
     else:
         report["mise_held"] = check_mise(runner)
+    progress.note_check_step("Dev tools", done=True)
     if which("flatpak") or os.environ.get("OSU_FLATPAK_CHECK"):
         pending = check_flatpak(runner)
         if cats.get("flatpak"):

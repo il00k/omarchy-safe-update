@@ -35,6 +35,8 @@ The window shows:
 - **Check**
 - **Update / Approve**, with a confirm step
 - **Settings**: one mode choice among Notify only, Approve, and Download, plus the schedule time and the accessibility toggles
+- **Help** opens an in-panel guide. It explains the modes, the bar shapes, approval, and where the config and logs live. **Back** returns to the status view.
+- The left side holds Check, Update / Approve, Settings, Help, Close, and Quit. The right side shows real check, download, or install progress while something is running. When nothing is running, it shows the pending updates. Notify only shows **Not downloading**.
 - **Quit** and **Close**
 
 A failed settings save is shown in the popup. The schedule buttons move the check by one hour or 15 minutes and keep any weekday or other calendar constraint already in the schedule.

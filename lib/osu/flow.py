@@ -6,7 +6,7 @@ import os
 from datetime import timedelta
 from typing import Any, Callable
 
-from osu import backup, check, conditions, download, health, notify, snapshot, timer
+from osu import backup, check, conditions, download, health, notify, progress, snapshot, timer
 from osu.paths import cancel_flag, ensure_private_dir, state_dir
 from osu.risk import classify
 from osu.runner import Result, run, run_passthrough, which
@@ -165,6 +165,7 @@ def _check_and_download(
     runner: Runner,
 ) -> dict[str, Any]:
     _set(state, phase="checking", color="gray", label="Checking", detail="Looking for updates.")
+    progress.start_activity("checking", "Checking")
     report = check.collect(cfg, runner)
     packages = check.pending_install_packages(report)
     count = check.pending_count(cfg, report)
@@ -200,9 +201,11 @@ def _check_and_download(
     state["checked"] = True
     state["risk"] = risk
     append_history({"event": "check", "count": count, "dry_run": dry_run})
+    progress.finish_activity(ok=not report.get("errors"), detail="Check finished.")
 
     if report.get("errors") and count == 0:
         notify.send(cfg, "Update check failed", report["errors"][0], event="check_failed", runner=runner)
+        progress.set_idle(str(cfg.get("mode") or "notify"))
         return _set(
             state,
             phase="failed",
@@ -213,6 +216,7 @@ def _check_and_download(
         )
 
     if count == 0 and not held_notes:
+        progress.set_idle(str(cfg.get("mode") or "notify"))
         return _set(
             state,
             phase="idle",
@@ -231,7 +235,9 @@ def _check_and_download(
             download_note = "Download waiting: " + "; ".join(wait_reasons)
             retry_needed = True
         else:
+            progress.start_activity("downloading", "Downloading", packages)
             ok, download_note = download.download_system(packages, runner=runner, dry_run=dry_run)
+            progress.finish_activity(ok=ok, detail=download_note)
             if ok:
                 state["last_download"] = iso()
             elif cfg.get("mode") == "download":
@@ -259,6 +265,7 @@ def _check_and_download(
         label = "No system updates"
     notify.send(cfg, label, " ".join(detail_parts)[:300], event="ready", runner=runner)
     _clear_cancel_flag()
+    progress.set_idle(str(cfg.get("mode") or "notify"))
     return _set(
         state,
         phase="ready" if count else "idle",
@@ -500,7 +507,13 @@ def _install(
     else:
         print("Starting Omarchy's update. Type your password if asked. This updater never stores it.")
         # No timeout: never kill an update that has already started.
-        code = run_passthrough(argv)
+        package_names = [str(line).split()[0] for line in (state.get("packages") or []) if str(line).strip()]
+        progress.start_activity("installing", "Installing", package_names)
+        code = run_passthrough(argv, on_line=progress.feed_line)
+        progress.finish_activity(
+            ok=code == 0,
+            detail="Omarchy update finished." if code == 0 else f"omarchy update exited with status {code}.",
+        )
 
     category_error = ""
     if code == 0 and not dry_run and not os.environ.get("OSU_OMARCHY_UPDATE"):
@@ -513,6 +526,7 @@ def _install(
         notify.send(cfg, "Update failed", detail, event="install_failed", runner=runner)
         append_history({"event": "install_failed", "code": code})
         state.pop("category_error", None)
+        progress.set_idle(str(cfg.get("mode") or "notify"))
         return _set(state, phase="failed", color="orange", label="Failed", detail=detail)
 
     _set(state, phase="health", color="orange", label="Checking health", detail="Running health checks.")
@@ -532,6 +546,7 @@ def _install(
         notify.send(cfg, "Update needs attention", detail, event=event, runner=runner)
         print(detail)
         print(snapshot.rollback_instructions())
+        progress.set_idle(str(cfg.get("mode") or "notify"))
         return _set(
             state,
             phase="failed",
@@ -570,6 +585,7 @@ def _install(
             waiting_for=[],
             retry_needed=False,
         )
+    progress.set_idle(str(cfg.get("mode") or "notify"))
     detail = "The last update finished and health checks passed."
     if notice_bits:
         detail = detail + " " + " ".join(notice_bits)

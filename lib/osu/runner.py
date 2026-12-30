@@ -86,14 +86,80 @@ def run(
     return Result(cmd, completed.returncode, stdout[:max_output], stderr[:max_output])
 
 
-def run_passthrough(argv: Sequence[str], *, env: Mapping[str, str] | None = None) -> int:
+def run_streaming(
+    argv: Sequence[str],
+    on_line,
+    *,
+    timeout: float = 60,
+    env: Mapping[str, str] | None = None,
+    max_output: int = 4 * 1024 * 1024,
+) -> Result:
+    """Run a command and pass each output line to on_line as it arrives."""
+    if not argv:
+        raise ValueError("empty command")
+    cmd = [str(part) for part in argv]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=dict(env) if env is not None else scrubbed_env(),
+            start_new_session=True,
+        )
+    except FileNotFoundError:
+        return Result(cmd, 127, "", f"{cmd[0]}: not found")
+    except OSError as exc:
+        return Result(cmd, 126, "", str(exc))
+    chunks: list[str] = []
+    timed_out = False
+    try:
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                chunks.append(line)
+                on_line(line)
+            returncode = proc.wait(timeout=timeout)
+        finally:
+            proc.stdout.close()
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        timed_out = True
+        returncode = 124
+    output = "".join(chunks)[:max_output]
+    return Result(cmd, returncode, output, "", timed_out=timed_out)
+
+
+def run_passthrough(
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str] | None = None,
+    on_line=None,
+) -> int:
     """Run a command attached to the current terminal so the user can type sudo."""
     if not argv:
         raise ValueError("empty command")
     cmd = [str(part) for part in argv]
-    completed = subprocess.run(
+    if on_line is None:
+        completed = subprocess.run(
+            cmd,
+            check=False,
+            env=dict(env) if env is not None else scrubbed_env(),
+        )
+        return completed.returncode
+    proc = subprocess.Popen(
         cmd,
-        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
         env=dict(env) if env is not None else scrubbed_env(),
     )
-    return completed.returncode
+    assert proc.stdout is not None
+    try:
+        for line in proc.stdout:
+            print(line, end="")
+            on_line(line)
+        return proc.wait()
+    finally:
+        proc.stdout.close()

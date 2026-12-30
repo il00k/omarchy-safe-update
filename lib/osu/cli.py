@@ -44,6 +44,9 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     status["icon"] = icon_state(status)
     status["glyph"] = icon_glyph(status)
+    from osu.progress import load_progress
+
+    status["progress"] = load_progress()
     if args.waybar:
         classes = [status["color"] if status["color"] in {"blue", "orange", "gray"} else "gray"]
         classes.append(look["color_palette"])

@@ -10,6 +10,7 @@ BarWidget {
   moduleName: "io.github.il00k.safe-update"
 
   readonly property string statePath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy-safe-update/status.json"
+  readonly property string progressPath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy-safe-update/progress.json"
   readonly property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy-safe-update/config.toml"
   readonly property color colorblindBlue: "#2F80ED"
   readonly property color colorblindOrange: "#E8833A"
@@ -19,12 +20,14 @@ BarWidget {
   property bool popupOpen: false
   property bool confirming: false
   property bool settingsOpen: false
+  property bool helpOpen: false
   property string actionNote: ""
 
   function close() {
     root.popupOpen = false
     root.confirming = false
     root.settingsOpen = false
+    root.helpOpen = false
     root.fittedHeight = 0
     root.fitPending = false
     root.fitAttempts = 0
@@ -143,11 +146,64 @@ BarWidget {
     Qt.callLater(function() {
       if (!root.popupOpen)
         return
-      if (root.settingsOpen)
+      if (root.helpOpen)
+        scroller.contentY = Math.max(0, helpBlock.y)
+      else if (root.settingsOpen)
         scroller.contentY = Math.max(0, settingsBlock.y)
       else
         scroller.contentY = 0
     })
+  }
+
+  function stateFolder() {
+    var path = root.statePath
+    var cut = path.lastIndexOf("/")
+    return cut > 0 ? path.substring(0, cut) : path
+  }
+
+  function helpSections() {
+    return [
+      {
+        title: "What Safe Update does",
+        body: "Safe Update watches this computer for updates and tells you what is waiting. It starts in Notify only, so it does not install anything until you approve. A check looks at system packages, Omarchy, AUR packages, mise tools, Flatpak, Snap, firmware, plugins, and themes."
+      },
+      {
+        title: "The three modes",
+        body: "Notify only checks and tells you. It does not download or install.\n\nApprove also tries to download packages ahead of time, then waits for you to approve the install.\n\nDownload tries to download packages ahead of time and still waits for you to approve. Neither Approve nor Download installs by itself.\n\nAhead-of-time download needs the optional helper. If that helper is missing, the check still finishes and tells you the download was skipped."
+      },
+      {
+        title: "Checks and the schedule",
+        body: "Check looks now and does not install anything. The timer also checks on the schedule. The default is every day at 09:00, with up to 15 minutes of random delay. Settings can move that time by one hour or 15 minutes.\n\nA scheduled check waits if the computer is on battery, on a metered network, short on disk space, or busy in another way you configured. It tries again later. Quiet hours hold routine notices. Failures still notify."
+      },
+      {
+        title: "Bar icon shapes and colors",
+        body: "The bar shows a shape, not a sentence. Hover the icon to read the state in words.\n\n● means up to date, paused, checking, notices only, or not checked yet.\n▲ means updates are available, including plugin or theme notices.\n◆ means a check or install is waiting and will be tried again.\n■ means a check failed, an install failed, or health checks need attention.\n\nBy default the icon uses the same foreground color as the other bar icons. Turn on Colorblind-safe accents in Settings if you also want blue for updates, orange for retry or error, and gray for up to date. The shapes stay the same either way."
+      },
+      {
+        title: "When you approve an update",
+        body: "Choose Update / Approve, then choose the Confirm button. A terminal opens and runs the approval, which calls omarchy update. Type your password there if Omarchy asks. This app never stores your password.\n\nBefore the install, Safe Update backs up your config and checks that an Omarchy snapshot is available. After Omarchy finishes, it can update Flatpak and Snap, and plugins or themes if you turned those categories on. Then health checks run.\n\nFirmware is never installed by this app. If firmware is waiting, run omarchy update firmware yourself. You can cancel only before installation starts."
+      },
+      {
+        title: "OmaKeel security check",
+        body: "This version does not run an OmaKeel security check. The hook is kept for a later version. Leftover OmaKeel settings are ignored, and there is no switch that turns the check on."
+      },
+      {
+        title: "Accessibility",
+        body: "Settings can turn on colorblind-safe accents, high contrast, reduced motion, larger text, and distinct shapes. Larger text makes the window text bigger. High contrast uses stronger text color and a bolder bar label. Reduced motion stops the checking pulse. Distinct shapes are on by default, so the state does not depend on color alone.\n\nThe config file can also keep plain notification sentences. The bar icon itself stays a shape."
+      },
+      {
+        title: "Config and logs",
+        body: "Settings are saved in " + root.configPath + ".\n\nThe current status is " + root.statePath + ".\nThe history log is " + root.stateFolder() + "/history.jsonl.\nConfig backups are in " + root.stateFolder() + "/backups.\n\nIf XDG_CONFIG_HOME or XDG_STATE_HOME is set, those folders follow that setting."
+      },
+      {
+        title: "Pause or uninstall",
+        body: "Pause from a terminal: omarchy-safe-update pause 1d, pause 1w, or pause with no duration until you run omarchy-safe-update resume. A manual check does not clear a pause.\n\nTo uninstall, run ./uninstall.sh from the cloned repository. That removes the program, timers, bar plugin, and app menu entry when they belong to this app. Your config and history stay unless you delete them."
+      },
+      {
+        title: "More help",
+        body: "The README and the docs are at https://github.com/il00k/omarchy-safe-update. The wiki mirrors the same guides at https://github.com/il00k/omarchy-safe-update/wiki."
+      }
+    ]
   }
 
   Process {
@@ -170,7 +226,7 @@ BarWidget {
         root.fitAttempts = 0
         if (root.actionNote.indexOf("Could not resize") === 0 || root.actionNote.indexOf("Could not find the Safe Update") === 0)
           root.actionNote = ""
-        if (root.settingsOpen)
+        if (root.settingsOpen || root.helpOpen)
           root.revealSettings()
       } else {
         root.fittedHeight = 0
@@ -203,6 +259,7 @@ BarWidget {
   }
 
   onSettingsOpenChanged: root.revealSettings()
+  onHelpOpenChanged: root.revealSettings()
 
   focus: root.popupOpen
   Keys.onEscapePressed: {
@@ -232,6 +289,46 @@ BarWidget {
 
   function refresh() {
     statusProcess.running = true
+  }
+
+  function progressInfo() {
+    if (root.statusData && root.statusData.progress)
+      return root.statusData.progress
+    var mode = root.statusData && root.statusData.mode ? root.statusData.mode : "notify"
+    return {
+      activity: mode === "notify" ? "not_downloading" : "idle",
+      label: mode === "notify" ? "Not downloading" : "Idle",
+      detail: mode === "notify" ? "Notify only does not download packages." : "Nothing is running.",
+      progress_known: false,
+      completed: 0,
+      total: 0,
+      items: []
+    }
+  }
+
+  function progressRunning() {
+    var activity = root.progressInfo().activity || ""
+    return activity === "checking" || activity === "downloading" || activity === "installing"
+  }
+
+  function progressFraction() {
+    var info = root.progressInfo()
+    if (!info.progress_known || !info.total)
+      return 0
+    return Math.max(0, Math.min(1, info.completed / info.total))
+  }
+
+  function progressLines() {
+    var items = root.progressInfo().items || []
+    if (!items.length)
+      return root.progressInfo().detail || "Nothing is running."
+    var lines = []
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      var size = item.size ? item.size : "size unknown"
+      lines.push(item.name + "  " + size + "  " + item.state)
+    }
+    return lines.join("\n")
   }
 
   function foregroundColor() {
@@ -440,6 +537,13 @@ BarWidget {
   }
 
   FileView {
+    path: root.progressPath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: root.refresh()
+  }
+
+  FileView {
     path: root.configPath
     watchChanges: true
     printErrors: false
@@ -588,8 +692,8 @@ BarWidget {
     visible: root.popupOpen
     title: "Omarchy Safe Update"
     color: Commons.Color.popups.background
-    implicitWidth: 580
-    implicitHeight: Math.min(root.maxWindowHeight(), Math.max(360, headerBar.implicitHeight + column.implicitHeight + footerBar.implicitHeight + 44))
+    implicitWidth: 920
+    implicitHeight: Math.min(root.maxWindowHeight(), Math.max(420, headerBar.implicitHeight + Math.max(buttonColumn.implicitHeight, column.implicitHeight) + 36))
     onImplicitHeightChanged: root.fitWindow()
     minimumSize: Qt.size(520, 320)
     onVisibleChanged: {
@@ -642,78 +746,75 @@ BarWidget {
         }
       }
 
-      Rectangle {
-        id: footerBar
+      Column {
+        id: buttonColumn
         anchors.left: parent.left
-        anchors.right: parent.right
+        anchors.top: headerBar.bottom
         anchors.bottom: parent.bottom
-        implicitHeight: footerRow.implicitHeight + 24
-        height: implicitHeight
-        color: Commons.Color.popups.background
-        Rectangle {
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.top: parent.top
-          height: 1
-          color: Commons.Color.popups.border
+        anchors.leftMargin: 16
+        anchors.topMargin: 8
+        anchors.bottomMargin: 16
+        width: 188
+        spacing: 8
+        ActionButton {
+          width: parent.width
+          label: "Check"
+          onClicked: {
+            root.actionNote = "Checking…"
+            checkProcess.running = true
+          }
         }
-        Column {
-          id: footerRow
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          anchors.leftMargin: 16
-          anchors.rightMargin: 16
-          spacing: 8
-          Row {
-            spacing: 8
-            ActionButton {
-              label: "Check"
-              onClicked: {
-                root.actionNote = "Checking…"
-                checkProcess.running = true
-              }
-            }
-            ActionButton {
-              label: "Update / Approve"
-              primary: true
-              actionEnabled: root.canApprove()
-              onClicked: {
-                root.settingsOpen = false
-                root.confirming = true
-              }
-            }
-            ActionButton {
-              label: "Settings"
-              chosen: root.settingsOpen
-              onClicked: {
-                root.confirming = false
-                root.settingsOpen = !root.settingsOpen
-              }
-            }
+        ActionButton {
+          width: parent.width
+          label: "Update / Approve"
+          primary: true
+          actionEnabled: root.canApprove()
+          onClicked: {
+            root.settingsOpen = false
+            root.helpOpen = false
+            root.confirming = true
           }
-          Row {
-            spacing: 8
-            ActionButton {
-              label: "Quit"
-              quiet: true
-              onClicked: root.close()
-            }
-            ActionButton {
-              label: "Close"
-              onClicked: root.close()
-            }
+        }
+        ActionButton {
+          width: parent.width
+          label: "Settings"
+          chosen: root.settingsOpen
+          onClicked: {
+            root.confirming = false
+            root.helpOpen = false
+            root.settingsOpen = !root.settingsOpen
           }
+        }
+        ActionButton {
+          width: parent.width
+          label: "Help"
+          chosen: root.helpOpen
+          onClicked: {
+            root.confirming = false
+            root.settingsOpen = false
+            root.helpOpen = !root.helpOpen
+          }
+        }
+        ActionButton {
+          width: parent.width
+          label: "Close"
+          onClicked: root.close()
+        }
+        ActionButton {
+          width: parent.width
+          label: "Quit"
+          quiet: true
+          onClicked: root.close()
         }
       }
 
       Flickable {
         id: scroller
-        anchors.left: parent.left
+        anchors.left: buttonColumn.right
         anchors.right: parent.right
         anchors.top: headerBar.bottom
-        anchors.bottom: footerBar.top
-        anchors.leftMargin: 20
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 16
         anchors.rightMargin: 20
         contentWidth: width
         contentHeight: column.implicitHeight + 24
@@ -766,7 +867,66 @@ BarWidget {
             wrapMode: Text.Wrap
           }
 
+          Column {
+            visible: !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            spacing: 8
+            Text {
+              textFormat: Text.PlainText
+              text: root.progressInfo().label || "Idle"
+              color: root.look().high_contrast ? Commons.Color.popups.text : root.headlineColor()
+              font.family: Style.font.family
+              font.pixelSize: root.bodySize()
+              font.bold: true
+              width: parent.width
+              wrapMode: Text.Wrap
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: root.progressInfo().detail || ""
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: root.bodySize()
+              width: parent.width
+              wrapMode: Text.Wrap
+            }
+            Rectangle {
+              visible: root.progressInfo().progress_known
+              width: parent.width
+              height: 10
+              radius: 5
+              color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.12)
+              Rectangle {
+                width: parent.width * root.progressFraction()
+                height: parent.height
+                radius: 5
+                color: root.look().color_palette === "colorblind-safe" ? root.colorblindBlue : Commons.Color.accent
+              }
+            }
+            Text {
+              visible: root.progressRunning()
+              textFormat: Text.PlainText
+              text: root.progressInfo().progress_known ? (root.progressInfo().completed + " of " + root.progressInfo().total + " finished") : "Progress amount is not known yet."
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: root.bodySize()
+              width: parent.width
+              wrapMode: Text.Wrap
+            }
+            Text {
+              visible: root.progressRunning()
+              textFormat: Text.PlainText
+              text: root.progressLines()
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: root.bodySize()
+              width: parent.width
+              wrapMode: Text.Wrap
+            }
+          }
+
           Rectangle {
+            visible: !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
             color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.05)
@@ -803,13 +963,14 @@ BarWidget {
           }
 
           Rectangle {
+            visible: !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
             color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.05)
             border.width: 1
             border.color: Commons.Color.popups.border
             implicitHeight: pluginCard.implicitHeight + 24
-            height: implicitHeight
+            height: visible ? implicitHeight : 0
             Column {
               id: pluginCard
               anchors.left: parent.left
@@ -839,7 +1000,7 @@ BarWidget {
           }
 
           Rectangle {
-            visible: root.hasThemeUpdates()
+            visible: root.hasThemeUpdates() && !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
             color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.05)
@@ -1017,6 +1178,55 @@ BarWidget {
                 label: root.look().distinct_shapes ? "Distinct shapes: on" : "Distinct shapes: off"
                 onClicked: root.saveSetting("accessibility.distinct_shapes", root.look().distinct_shapes ? "false" : "true")
               }
+            }
+          }
+
+          Column {
+            id: helpBlock
+            visible: root.helpOpen
+            width: parent.width
+            spacing: 12
+            Text {
+              textFormat: Text.PlainText
+              text: "Help"
+              color: root.look().high_contrast ? Commons.Color.popups.text : root.headlineColor()
+              font.family: Style.font.family
+              font.pixelSize: root.look().large_text ? 22 : 20
+              font.bold: true
+            }
+            ActionButton {
+              label: "Back"
+              onClicked: root.helpOpen = false
+            }
+            Repeater {
+              model: root.helpSections()
+              Column {
+                width: helpBlock.width
+                spacing: 4
+                Text {
+                  textFormat: Text.PlainText
+                  text: modelData.title
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: modelData.body
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+            ActionButton {
+              label: "Open README"
+              onClicked: Qt.openUrlExternally("https://github.com/il00k/omarchy-safe-update")
             }
           }
         }

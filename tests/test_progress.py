@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from helpers import TempHome
+from osu.flow import check_now
+from osu.progress import feed_line, idle_progress, load_progress, start_activity
+from osu.runner import Result
+
+PACMAN_DOWNLOAD = """
+:: Retrieving packages...
+ linux-6.12.8.arch1-1-x86_64 downloading...
+ foo-1.2-1-any downloading...
+ linux-6.12.8.arch1-1-x86_64  142.3 MiB  12.1 MiB/s 00:08 [#####################-]  98%
+ foo-1.2-1-any  12.0 KiB  1.0 MiB/s 00:00 [######################] 100%
+error: failed retrieving file 'bar-1.0-1-x86_64.pkg.tar.zst'
+"""
+
+PACMAN_INSTALL = """
+:: Processing package changes...
+(1/2) upgrading linux
+(2/2) upgrading foo
+"""
+
+
+class ProgressTests(unittest.TestCase):
+    def test_notify_idle_says_not_downloading(self) -> None:
+        idle = idle_progress(mode="notify")
+        self.assertEqual(idle["label"], "Not downloading")
+        self.assertFalse(idle["progress_known"])
+        self.assertEqual(idle["items"], [])
+
+    def test_pacman_download_fixture_records_real_states(self) -> None:
+        with TempHome():
+            start_activity("downloading", "Downloading", ["linux", "foo", "bar"])
+            for line in PACMAN_DOWNLOAD.splitlines():
+                feed_line(line)
+            progress = load_progress()
+            by_name = {item["name"]: item for item in progress["items"]}
+            self.assertEqual(by_name["linux-6.12.8.arch1-1-x86_64"]["size"], "142.3 MiB")
+            self.assertEqual(by_name["linux-6.12.8.arch1-1-x86_64"]["percent"], 98)
+            self.assertEqual(by_name["foo-1.2-1-any"]["state"], "done")
+            self.assertEqual(by_name["foo-1.2-1-any"]["size"], "12.0 KiB")
+            self.assertEqual(by_name["bar-1.0-1-x86_64"]["state"], "failed")
+            self.assertTrue(progress["progress_known"])
+
+    def test_pacman_install_fixture_uses_step_counts(self) -> None:
+        with TempHome():
+            start_activity("installing", "Installing", ["linux", "foo"])
+            for line in PACMAN_INSTALL.splitlines():
+                feed_line(line)
+            progress = load_progress()
+            self.assertEqual(progress["activity"], "installing")
+            self.assertEqual(progress["total"], 2)
+            self.assertEqual(progress["completed"], 1)
+            self.assertTrue(progress["progress_known"])
+            states = {item["name"]: item["state"] for item in progress["items"]}
+            self.assertEqual(states["linux"], "done")
+            self.assertEqual(states["foo"], "installing")
+
+    def test_notify_check_leaves_not_downloading(self) -> None:
+        with TempHome() as env:
+            checker = env.root / "checkupdates"
+            checker.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            checker.chmod(0o755)
+            os.environ["OSU_CHECKUPDATES"] = str(checker)
+
+            def runner(argv, timeout=60, **kwargs):
+                if argv[0] == str(checker) or argv[0].endswith("checkupdates"):
+                    return Result(list(argv), 0, "foo 1 -> 2\n", "")
+                return Result(list(argv), 0, "", "")
+
+            from osu.config import load
+
+            check_now(load(), runner=runner)
+            progress = load_progress()
+            self.assertEqual(progress["label"], "Not downloading")
+            self.assertEqual(progress["activity"], "not_downloading")
+
+
+if __name__ == "__main__":
+    unittest.main()

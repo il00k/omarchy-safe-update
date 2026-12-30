@@ -38,7 +38,18 @@ def download_with_helper(*, dry_run: bool = False, runner: Runner = run) -> tupl
     if dry_run:
         return True, f"dry-run: would run sudo -n {helper}"
     # Background and timer runs must never prompt for a password.
-    result = runner(["sudo", "-n", str(helper)], timeout=1800)
+    argv = ["sudo", "-n", str(helper)]
+    if runner is run:
+        from osu.progress import feed_line
+        from osu.runner import run_streaming
+
+        result = run_streaming(argv, feed_line, timeout=1800)
+    else:
+        result = runner(argv, timeout=1800)
+        from osu.progress import feed_line
+
+        for line in (result.stdout or "").splitlines():
+            feed_line(line)
     if result.ok:
         return True, "downloaded packages with the private scratch database"
     detail = result.stderr.strip() or result.stdout.strip() or "sudo -n failed"
