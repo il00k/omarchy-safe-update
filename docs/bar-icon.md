@@ -31,7 +31,7 @@ The popup shows:
 - **Settings**: notify-only, download mode, schedule time, and the accessibility toggles
 - **Close**
 
-A failed settings save is shown in the popup. The schedule buttons move the daily check by one hour or 15 minutes.
+A failed settings save is shown in the popup. The schedule buttons move the check by one hour or 15 minutes and keep any weekday or other calendar constraint already in the schedule.
 
 Approving does not skip Omarchy's own update. After you confirm, a terminal opens and runs the approval path, which calls `omarchy update`. Type your password there if Omarchy asks.
 
@@ -60,4 +60,4 @@ omarchy-safe-update status --waybar
 omarchy-safe-update window
 ```
 
-`omarchy-safe-update window` opens the bar popup when the Omarchy shell is running. If the shell is not available, it opens a terminal menu instead. That menu lists system and plugin names, can change settings, and Quit exits without waiting for a key press.
+`omarchy-safe-update window` opens the bar popup when the Omarchy shell confirms that the Safe Update widget answered. If the shell is not available, or the widget does not answer, it opens a terminal menu instead. That menu lists system and plugin names, can change settings, and Quit exits without waiting for a key press.

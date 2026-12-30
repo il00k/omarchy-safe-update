@@ -27,6 +27,26 @@ BarWidget {
     root.settingsOpen = false
   }
 
+  function takePopupFocus() {
+    Qt.callLater(function() {
+      if (!root.popupOpen)
+        return
+      root.forceActiveFocus()
+      popupKeys.forceActiveFocus()
+    })
+  }
+
+  onPopupOpenChanged: {
+    if (root.popupOpen)
+      root.takePopupFocus()
+  }
+
+  focus: root.popupOpen
+  Keys.onEscapePressed: {
+    if (root.popupOpen)
+      root.close()
+  }
+
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -129,12 +149,34 @@ BarWidget {
     return phase === "ready" || phase === "waiting" || phase === "failed"
   }
 
+  property string draftSchedule: ""
+
+  function currentSchedule() {
+    if (root.draftSchedule)
+      return root.draftSchedule
+    return root.statusData && root.statusData.schedule ? String(root.statusData.schedule) : "*-*-* 09:00:00"
+  }
+
   function scheduleParts() {
-    var raw = root.statusData && root.statusData.schedule ? String(root.statusData.schedule) : "*-*-* 09:00:00"
-    var bits = raw.split(" ")
-    var clock = bits.length > 1 ? bits[1] : "09:00:00"
+    var raw = root.currentSchedule()
+    var bits = raw.split(/\s+/)
+    var clockIndex = -1
+    for (var i = 0; i < bits.length; i++) {
+      if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(bits[i])) {
+        clockIndex = i
+        break
+      }
+    }
+    var clock = clockIndex >= 0 ? bits[clockIndex] : "09:00:00"
     var parts = clock.split(":")
-    return { hour: parseInt(parts[0], 10) || 0, minute: parseInt(parts[1], 10) || 0 }
+    var prefix = clockIndex > 0 ? bits.slice(0, clockIndex).join(" ") : "*-*-*"
+    var suffix = clockIndex >= 0 && clockIndex < bits.length - 1 ? bits.slice(clockIndex + 1).join(" ") : ""
+    return {
+      hour: parseInt(parts[0], 10) || 0,
+      minute: parseInt(parts[1], 10) || 0,
+      prefix: prefix,
+      suffix: suffix
+    }
   }
 
   function scheduleText() {
@@ -144,8 +186,19 @@ BarWidget {
     return hour + ":" + minute
   }
 
+  property var saveQueue: []
+
   function saveSetting(key, value) {
-    saveProcess.pending = ["omarchy-safe-update", "config", "set", key, value]
+    root.saveQueue = root.saveQueue.concat([["omarchy-safe-update", "config", "set", key, value]])
+    root.pumpSave()
+  }
+
+  function pumpSave() {
+    if (saveProcess.running || root.saveQueue.length === 0)
+      return
+    var next = root.saveQueue[0]
+    root.saveQueue = root.saveQueue.slice(1)
+    saveProcess.pending = next
     saveProcess.running = true
   }
 
@@ -157,20 +210,33 @@ BarWidget {
     var minute = total % 60
     var hourText = hour < 10 ? "0" + hour : String(hour)
     var minuteText = minute < 10 ? "0" + minute : String(minute)
-    root.saveSetting("schedule.on_calendar", "*-*-* " + hourText + ":" + minuteText + ":00")
+    root.draftSchedule = parts.prefix + " " + hourText + ":" + minuteText + ":00"
+    if (parts.suffix)
+      root.draftSchedule = root.draftSchedule + " " + parts.suffix
+    root.saveSetting("schedule.on_calendar", root.draftSchedule)
   }
 
-  ShellIpc {
+  IpcHandler {
     target: "io.github.il00k.safe-update"
-    function open(): void {
+    function open(): string {
       root.popupOpen = true
       root.refresh()
+      root.takePopupFocus()
+      return "ok"
     }
-    function close(): void { root.close() }
-    function toggle(): void {
+    function close(): string {
+      root.close()
+      return "ok"
+    }
+    function toggle(): string {
       root.popupOpen = !root.popupOpen
-      if (root.popupOpen) root.refresh()
-      else root.close()
+      if (root.popupOpen) {
+        root.refresh()
+        root.takePopupFocus()
+      } else {
+        root.close()
+      }
+      return "ok"
     }
   }
 
@@ -231,7 +297,10 @@ BarWidget {
     command: pending.length ? pending : ["omarchy-safe-update", "status"]
     onExited: function(exitCode) {
       root.actionNote = exitCode === 0 ? "Settings saved." : "Settings were not saved."
+      if (exitCode !== 0 || root.saveQueue.length === 0)
+        root.draftSchedule = ""
       root.refresh()
+      root.pumpSave()
     }
   }
 
@@ -264,7 +333,7 @@ BarWidget {
         root.popupOpen = !root.popupOpen
         if (root.popupOpen) {
           root.refresh()
-          popupKeys.forceActiveFocus()
+          root.takePopupFocus()
         } else {
           root.close()
         }
@@ -422,8 +491,7 @@ BarWidget {
             foreground: Commons.Color.popups.text
             onClicked: {
               var next = (root.statusData && root.statusData.mode === "notify") ? "approve" : "notify"
-              saveProcess.pending = ["omarchy-safe-update", "config", "set", "mode", next]
-              saveProcess.running = true
+              root.saveSetting("mode", next)
             }
           }
           Button {
@@ -467,17 +535,13 @@ BarWidget {
             foreground: Commons.Color.popups.text
             onClicked: {
               var next = root.look().color_palette === "colorblind-safe" ? "theme" : "colorblind-safe"
-              saveProcess.pending = ["omarchy-safe-update", "config", "set", "accessibility.color_palette", next]
-              saveProcess.running = true
+              root.saveSetting("accessibility.color_palette", next)
             }
           }
           Button {
             text: root.look().high_contrast ? "High contrast: on" : "High contrast: off"
             foreground: Commons.Color.popups.text
-            onClicked: {
-              saveProcess.pending = ["omarchy-safe-update", "config", "set", "accessibility.high_contrast", root.look().high_contrast ? "false" : "true"]
-              saveProcess.running = true
-            }
+            onClicked: root.saveSetting("accessibility.high_contrast", root.look().high_contrast ? "false" : "true")
           }
           Button {
             text: root.look().reduced_motion ? "Reduced motion: on" : "Reduced motion: off"

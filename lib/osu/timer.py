@@ -141,6 +141,29 @@ def timers_allowed() -> bool:
     return not timers_disabled_flag().exists()
 
 
+def snapshot_units() -> dict[str, str | None]:
+    saved: dict[str, str | None] = {}
+    for name, path in unit_paths().items():
+        if path.is_file() and not path.is_symlink():
+            saved[name] = path.read_text(encoding="utf-8")
+        else:
+            saved[name] = None
+    return saved
+
+
+def restore_units(saved: dict[str, str | None]) -> None:
+    for name, path in unit_paths().items():
+        text = saved.get(name)
+        if text is None:
+            if path.is_file() and is_managed(path):
+                path.unlink(missing_ok=True)
+            continue
+        if path.exists() and not is_managed(path):
+            continue
+        write_text(path, text, mode=0o644)
+    systemctl(["daemon-reload"])
+
+
 def schedule_differs(cfg: dict[str, Any]) -> bool:
     """True when the managed timer file does not match the saved schedule."""
     path = unit_paths()[TIMER]

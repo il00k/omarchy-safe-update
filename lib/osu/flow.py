@@ -543,7 +543,7 @@ def _install(
     notify.send(cfg, "Update finished", "Health checks passed.", event="done", runner=runner)
     _clear_cancel_flag()
     firmware_pending = int(state.get("firmware_pending") or 0)
-    leftover = _kept_notices(state)
+    leftover = _kept_notices(state, cfg)
     notice_bits = []
     if leftover.get("plugins"):
         notice_bits.append(_held_note(len(leftover["plugins"]), "plugin"))
@@ -563,7 +563,7 @@ def _install(
             label="Notices",
             detail=detail,
             packages=[],
-            categories=_kept_notices(state),
+            categories=_kept_notices(state, cfg),
             pending_count=0,
             approved_at="",
             last_result="ok",
@@ -589,10 +589,17 @@ def _install(
     )
 
 
-def _kept_notices(state: dict[str, Any]) -> dict[str, Any]:
-    """Keep notify-only lists after a system update. Those items were not installed."""
+def _kept_notices(state: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Keep lists that this update did not install."""
     categories = dict(state.get("categories") or {})
+    cats = (cfg or {}).get("categories") or {}
     categories["system"] = []
+    for key in ("aur", "mise", "flatpak", "snap"):
+        categories[key] = []
+    if cats.get("plugins"):
+        categories["plugins"] = []
+    if cats.get("themes"):
+        categories["themes"] = []
     return categories
 
 

@@ -48,14 +48,17 @@ def open_bar_popup() -> bool:
     completed = subprocess.run(
         ["omarchy-shell", "io.github.il00k.safe-update", "open"],
         check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
     )
-    return completed.returncode == 0
+    if completed.returncode != 0:
+        return False
+    # qs ipc can print a missing-target error and still exit zero.
+    return (completed.stdout or "").strip() == "ok"
 
 
 def open_window() -> int:
-    """Open the bar popup when the shell is running. Otherwise use the terminal menu."""
+    """Open the bar popup when the shell answers. Otherwise use the terminal menu."""
     if open_bar_popup():
         return 0
     return open_terminal([installed_command(), "menu"], presentation=False)

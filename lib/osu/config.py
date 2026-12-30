@@ -395,14 +395,17 @@ def save_values(updates: dict[str, str]) -> dict[str, Any]:
     saved = save(cfg)
     from osu import timer
 
-    if schedule_changed or timer.schedule_differs(saved):
+    if schedule_changed:
+        previous_units = timer.snapshot_units()
         try:
             ok, detail = timer.apply_schedule(saved, enable=timer.timers_allowed())
         except (FileExistsError, TimeoutError) as exc:
             _restore_config_text(previous)
+            timer.restore_units(previous_units)
             raise ConfigError(str(exc)) from exc
         if not ok:
             _restore_config_text(previous)
+            timer.restore_units(previous_units)
             raise ConfigError(detail or "could not apply the new schedule")
     return saved
 

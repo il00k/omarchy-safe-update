@@ -104,6 +104,40 @@ class ConfigSetTests(unittest.TestCase):
             self.assertEqual(load()["schedule"]["on_calendar"], "*-*-* 09:00:00")
             self.assertIn("09:00:00", config_file().read_text(encoding="utf-8"))
 
+    def test_failed_schedule_apply_restores_timer_units(self) -> None:
+        from osu.config import ConfigError, save_values
+        from osu.paths import systemd_user_dir
+        from osu.timer import apply_schedule
+
+        with TempHome():
+            save_values({"schedule.on_calendar": "*-*-* 10:00:00"})
+            timer_path = systemd_user_dir() / "omarchy-safe-update.timer"
+            self.assertIn("OnCalendar=*-*-* 10:00:00", timer_path.read_text(encoding="utf-8"))
+
+            def failing(cfg, **kwargs):
+                apply_schedule(cfg, **kwargs)
+                return False, "timer apply failed"
+
+            with patch("osu.timer.apply_schedule", side_effect=failing):
+                with self.assertRaises(ConfigError):
+                    save_values({"schedule.on_calendar": "*-*-* 11:00:00"})
+            text = timer_path.read_text(encoding="utf-8")
+            self.assertIn("OnCalendar=*-*-* 10:00:00", text)
+            self.assertNotIn("11:00:00", text)
+            self.assertEqual(load()["schedule"]["on_calendar"], "*-*-* 10:00:00")
+
+    def test_unrelated_save_ignores_foreign_timer_units(self) -> None:
+        from osu.config import save_values
+
+        with TempHome() as env:
+            unit_dir = env.home / ".config" / "systemd" / "user"
+            unit_dir.mkdir(parents=True)
+            foreign = unit_dir / "omarchy-safe-update.timer"
+            foreign.write_text("[Timer]\nOnCalendar=daily\n", encoding="utf-8")
+            save_values({"mode": "approve"})
+            self.assertEqual(load()["mode"], "approve")
+            self.assertEqual(foreign.read_text(encoding="utf-8"), "[Timer]\nOnCalendar=daily\n")
+
     def test_invalid_batch_save_changes_nothing(self) -> None:
         from osu.config import ConfigError, save_values
 
@@ -127,9 +161,19 @@ class SuccessNoticeTests(unittest.TestCase):
     def test_finished_update_keeps_plugin_notices(self) -> None:
         from osu.flow import _kept_notices
 
-        kept = _kept_notices({"categories": {"system": ["linux"], "plugins": ["example.plugin"], "themes": []}})
+        kept = _kept_notices(
+            {"categories": {"system": ["linux"], "plugins": ["example.plugin"], "themes": ["night"]}},
+            {"categories": {"plugins": False, "themes": True}},
+        )
         self.assertEqual(kept["system"], [])
         self.assertEqual(kept["plugins"], ["example.plugin"])
+        self.assertEqual(kept["themes"], [])
+        installed = _kept_notices(
+            {"categories": {"system": ["linux"], "plugins": ["example.plugin"], "themes": ["night"]}},
+            {"categories": {"plugins": True, "themes": True}},
+        )
+        self.assertEqual(installed["plugins"], [])
+        self.assertEqual(installed["themes"], [])
 
 
 class LaunchTests(unittest.TestCase):
@@ -165,6 +209,20 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(open_window(), 0)
         opened.assert_called_once()
         self.assertEqual(opened.call_args.kwargs.get("presentation"), False)
+
+    def test_popup_launch_requires_an_ok_reply(self) -> None:
+        from osu.launch import open_bar_popup
+
+        missing = type("Reply", (), {"returncode": 0, "stdout": "Target not found.\n", "stderr": ""})()
+        opened = type("Reply", (), {"returncode": 0, "stdout": "ok\n", "stderr": ""})()
+        with patch("osu.launch.which", return_value="/usr/bin/omarchy-shell"), patch(
+            "osu.launch.subprocess.run", return_value=missing
+        ):
+            self.assertFalse(open_bar_popup())
+        with patch("osu.launch.which", return_value="/usr/bin/omarchy-shell"), patch(
+            "osu.launch.subprocess.run", return_value=opened
+        ):
+            self.assertTrue(open_bar_popup())
 
     def test_presentation_launcher_is_preferred(self) -> None:
         def fake_which(name: str) -> str | None:
