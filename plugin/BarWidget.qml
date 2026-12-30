@@ -28,9 +28,16 @@ BarWidget {
     root.confirming = false
     root.settingsOpen = false
     root.helpOpen = false
+    root.restoreHelpAnchor = false
+    root.helpAnchorSaved = false
     root.fittedHeight = 0
     root.fitPending = false
     root.fitAttempts = 0
+    root.clearHelpAnchor()
+  }
+
+  function clearHelpAnchor() {
+    clearAnchorProcess.running = true
   }
 
   function takePopupFocus() {
@@ -117,7 +124,10 @@ BarWidget {
   property int fitAttempts: 0
   property bool fitPending: false
   property bool restoreHelpAnchor: false
+  property string fittingMode: "grow"
+  property bool helpAnchorSaved: false
   property bool checkRunning: false
+  property bool checkAwaitingStatus: false
 
   function fitWindow() {
     if (!root.popupOpen)
@@ -137,9 +147,10 @@ BarWidget {
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
     var mode = "grow"
     if (root.helpOpen)
-      mode = "help"
+      mode = root.helpAnchorSaved ? "help" : "help-start"
     else if (root.restoreHelpAnchor)
       mode = "restore"
+    root.fittingMode = mode
     fitProcess.command = ["python3", root.fitHelperPath(), String(width), String(wanted), mode]
     fitProcess.running = true
   }
@@ -235,7 +246,9 @@ BarWidget {
         root.fitAttempts = 0
         if (root.actionNote.indexOf("Could not resize") === 0 || root.actionNote.indexOf("Could not find the Safe Update") === 0)
           root.actionNote = ""
-        if (root.restoreHelpAnchor && !root.helpOpen)
+        if (root.fittingMode === "help-start" || root.fittingMode === "help")
+          root.helpAnchorSaved = true
+        if (root.fittingMode === "restore")
           root.restoreHelpAnchor = false
         if (root.settingsOpen || root.helpOpen)
           root.revealSettings()
@@ -265,14 +278,25 @@ BarWidget {
   }
 
   onPopupOpenChanged: {
-    if (root.popupOpen)
+    if (root.popupOpen) {
+      root.restoreHelpAnchor = false
+      root.helpAnchorSaved = false
+      root.clearHelpAnchor()
       root.takePopupFocus()
+    }
   }
 
   onSettingsOpenChanged: root.revealSettings()
   onHelpOpenChanged: {
-    if (!root.helpOpen)
+    if (!root.popupOpen) {
+      root.restoreHelpAnchor = false
+      root.helpAnchorSaved = false
+      return
+    }
+    if (!root.helpOpen) {
       root.restoreHelpAnchor = true
+      root.helpAnchorSaved = false
+    }
     root.revealSettings()
     root.fitWindow()
   }
@@ -311,6 +335,16 @@ BarWidget {
       return
     }
     statusProcess.running = true
+  }
+
+  function finishCheckStatus() {
+    if (checkProcess.running)
+      return
+    if (root.checkAwaitingStatus && root.refreshPending)
+      return
+    root.checkAwaitingStatus = false
+    if (!root.statusData || root.statusData.phase !== "checking")
+      root.checkRunning = false
   }
 
   function progressInfo() {
@@ -592,14 +626,16 @@ BarWidget {
     command: ["omarchy-safe-update", "status", "--json"]
     stdout: StdioCollector {
       onStreamFinished: {
-        if (!text.trim()) return
+        if (!text.trim()) {
+          root.finishCheckStatus()
+          return
+        }
         try {
           root.statusData = JSON.parse(text)
-          if (!root.statusData || root.statusData.phase !== "checking")
-            root.checkRunning = false
+          root.finishCheckStatus()
         } catch (err) {
           root.statusData = { label: "Status unavailable", phase: "failed", color: "orange", detail: "Could not read updater status.", packages: [], categories: {}, package_count: 0 }
-          root.checkRunning = false
+          root.finishCheckStatus()
         }
       }
     }
@@ -616,8 +652,14 @@ BarWidget {
     command: ["omarchy-safe-update", "check"]
     onExited: {
       root.actionNote = "Check finished."
+      root.checkAwaitingStatus = true
       root.refresh()
     }
+  }
+
+  Process {
+    id: clearAnchorProcess
+    command: ["python3", root.fitHelperPath(), "clear"]
   }
 
   Process {
@@ -808,6 +850,7 @@ BarWidget {
           onClicked: {
             root.actionNote = "Checking…"
             root.checkRunning = true
+            root.checkAwaitingStatus = false
             checkProcess.running = true
           }
         }

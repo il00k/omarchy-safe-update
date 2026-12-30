@@ -33,3 +33,4 @@ First version of Omarchy Safe Update.
 - The status window has a Help view. Help opens it, and Back returns to the status view.
 - The status window uses a left button column and a right progress pane. Progress comes from check steps and from pacman or Omarchy output. Notify only shows Not downloading.
 - Help keeps the top edge in place, scrolls when it does not fit, and Back restores the previous position. A Check lists the real check steps and says Checking until it finishes. The update terminal restores its original mode after a stdin read error. Uninstall tries to remove the optional helper and sudoers file.
+- Help restore waits until the window has actually moved, and closing the window does not reuse the previous Help position. Checking stays visible until the check command finishes and the following status refresh returns.

@@ -90,8 +90,11 @@ def clear_anchor() -> None:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[1] == "clear":
+        clear_anchor()
+        return 0
     if len(argv) not in {3, 4}:
-        sys.stderr.write("Usage: fit-window.py WIDTH HEIGHT [help|restore]\n")
+        sys.stderr.write("Usage: fit-window.py WIDTH HEIGHT [help|help-start|restore]\n")
         return 2
     width = pixel(argv[1])
     height = pixel(argv[2])
@@ -104,13 +107,15 @@ def main(argv: list[str]) -> int:
     window = "address:" + address
     keep_x = pixel(window_info["at"][0])
     keep_y = pixel(window_info["at"][1])
-    if mode == "help":
-        if load_anchor() is None:
+    if mode == "help-start":
+        save_anchor(keep_x, keep_y)
+        mode = "help"
+    elif mode == "help":
+        saved = load_anchor()
+        if saved is None:
             save_anchor(keep_x, keep_y)
         else:
-            saved = load_anchor()
-            if saved is not None:
-                keep_x, keep_y = saved
+            keep_x, keep_y = saved
     elif mode == "restore":
         saved = load_anchor()
         if saved is not None:
@@ -145,8 +150,6 @@ def main(argv: list[str]) -> int:
         next_x, next_y = keep_x, keep_y
     else:
         next_x, next_y = place(keep_x, keep_y, current_w, current_h, monitor)
-    if mode == "restore":
-        clear_anchor()
     if (next_x, next_y) != (current_x, current_y):
         moved = dispatch(
             'hl.dsp.window.move({ window = "%s", x = %d, y = %d })' % (window, next_x, next_y),
@@ -154,6 +157,8 @@ def main(argv: list[str]) -> int:
         )
         if not moved:
             return 1
+    if mode == "restore":
+        clear_anchor()
     return 0
 
 
