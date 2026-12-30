@@ -115,6 +115,21 @@ class FlowTests(unittest.TestCase):
             self.assertTrue(state["retry_needed"])
             self.assertEqual(state["label"], "Waiting")
 
+    def test_helper_status_does_not_print_override_path(self) -> None:
+        with TempHome() as env:
+            helper = env.root / "secret-helper-path"
+            helper.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            helper.chmod(0o755)
+            os.environ["OSU_DOWNLOAD_HELPER"] = str(helper)
+            from io import StringIO
+            from unittest.mock import patch
+
+            buf = StringIO()
+            with patch("sys.stdout", buf):
+                self.assertEqual(main(["helper", "status"]), 0)
+            self.assertIn("installed", buf.getvalue())
+            self.assertNotIn(str(helper), buf.getvalue())
+
     def test_cli_dry_run_and_status(self) -> None:
         with TempHome() as env:
             os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")

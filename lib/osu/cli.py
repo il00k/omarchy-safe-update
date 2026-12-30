@@ -156,8 +156,8 @@ def cmd_timer(args: argparse.Namespace) -> int:
 
 def cmd_helper(args: argparse.Namespace) -> int:
     if args.helper_action == "status":
-        path = helper.trusted_helper()
-        print(path if path else "Download helper is not installed.")
+        installed = helper.trusted_helper() is not None
+        print("Download helper is installed." if installed else "Download helper is not installed.")
         return 0
     if args.helper_action == "print-sudoers":
         print(helper.print_sudoers(), end="")
