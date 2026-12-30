@@ -118,7 +118,8 @@ def _restore_tree(source: Path, dest_root: Path, modes: dict[str, int]) -> None:
             if target.is_symlink() or target.is_file():
                 target.unlink()
             target.mkdir(exist_ok=True)
-            os.chmod(target, modes.get(archive_name, 0o700))
+            # Keep the directory writable until its children are restored.
+            os.chmod(target, 0o700)
             continue
         if not item.is_file():
             continue

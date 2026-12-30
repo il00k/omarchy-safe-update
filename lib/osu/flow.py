@@ -258,6 +258,10 @@ def approve(
         prompt = "Approve this update? Type yes to continue: "
         _clear_cancel_flag()
         state["cancel_requested"] = False
+        reviewed_check = state.get("last_check") or ""
+        reviewed_packages = list(state.get("packages") or [])
+        if state.get("detail") == "Cancelled. Nothing was installed.":
+            state["detail"] = "Updates ready. Approve when you want Omarchy to install."
         save_state(state)
     if not assume_yes:
         ask = confirmer or (lambda text: input(text).strip().lower() in {"y", "yes"})
@@ -266,14 +270,13 @@ def approve(
             return load_state()
     with exclusive_lock():
         state = load_state()
-        if (
-            _cancel_requested()
-            or state.get("cancel_requested")
-            or state.get("detail") == "Cancelled. Nothing was installed."
-        ):
+        if _cancel_requested() or state.get("cancel_requested") or state.get("detail") == "Cancelled. Nothing was installed.":
             return _cancelled_before_install(state)
         if state.get("phase") not in {"ready", "waiting", "failed"}:
             print(state.get("detail") or "Nothing to approve.")
+            return state
+        if (state.get("last_check") or "") != reviewed_check or list(state.get("packages") or []) != reviewed_packages:
+            print("The update list changed while approval was open. Review it and approve again.")
             return state
         state["approved_at"] = iso()
         state["cancel_requested"] = False

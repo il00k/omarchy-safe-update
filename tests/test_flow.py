@@ -188,6 +188,73 @@ class FlowTests(unittest.TestCase):
             self.assertTrue(log.exists())
             self.assertEqual(state["last_result"], "ok")
 
+    def test_later_approval_works_after_an_earlier_cancel(self) -> None:
+        with TempHome() as env:
+            mock = env.root / "omarchy-update"
+            log = env.root / "update.log"
+            mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
+            mock.chmod(0o755)
+            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
+            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            cfg = load()
+            cfg["backup"]["require_snapshot"] = False
+            cfg["health"]["network"] = False
+            cfg["health"]["display"] = False
+            cfg["health"]["shell"] = False
+            cfg["health"]["retry_seconds"] = 0
+            cfg["wait"]["enabled"] = False
+            check_now(cfg, dry_run=True)
+            cancel()
+            state = approve(cfg, assume_yes=True, dry_run=False)
+            self.assertTrue(log.exists())
+            self.assertEqual(state["last_result"], "ok")
+
+    def test_approval_refuses_a_list_that_changed_during_prompt(self) -> None:
+        with TempHome() as env:
+            mock = env.root / "omarchy-update"
+            log = env.root / "update.log"
+            mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
+            mock.chmod(0o755)
+            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            script = env.root / "checkupdates"
+            script.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            script.chmod(0o755)
+            os.environ["OSU_CHECKUPDATES"] = str(script)
+            cfg = load()
+            cfg["backup"]["require_snapshot"] = False
+            cfg["health"]["network"] = False
+            cfg["health"]["display"] = False
+            cfg["health"]["shell"] = False
+            cfg["health"]["retry_seconds"] = 0
+            cfg["wait"]["enabled"] = False
+            check_now(cfg, dry_run=True)
+
+            def confirmer(_text: str) -> bool:
+                script.write_text("#!/bin/sh\necho 'bar 1 -> 2'\n", encoding="utf-8")
+                check_now(cfg, dry_run=True)
+                return True
+
+            state = approve(cfg, assume_yes=False, dry_run=False, confirmer=confirmer)
+            self.assertFalse(log.exists())
+            self.assertNotEqual(state.get("last_result"), "ok")
+
+    def test_restore_writes_children_before_locking_directory_mode(self) -> None:
+        with TempHome() as env:
+            config = xdg_config_home()
+            locked = config / "locked-app"
+            locked.mkdir(parents=True)
+            (locked / "note.txt").write_text("kept\n", encoding="utf-8")
+            os.chmod(locked, 0o555)
+            create_backup()
+            os.chmod(locked, 0o700)
+            (locked / "note.txt").unlink()
+            restore_config(sorted((env.home / ".local/state/omarchy-safe-update/backups").glob("*.tar.gz"))[-1])
+            self.assertEqual((locked / "note.txt").read_text(encoding="utf-8"), "kept\n")
+            self.assertEqual(locked.stat().st_mode & 0o777, 0o555)
+            os.chmod(locked, 0o700)
+
     def test_cancel_during_approval_prompt_stops_install(self) -> None:
         with TempHome() as env:
             mock = env.root / "omarchy-update"
