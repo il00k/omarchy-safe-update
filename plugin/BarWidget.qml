@@ -25,6 +25,7 @@ BarWidget {
     root.popupOpen = false
     root.confirming = false
     root.settingsOpen = false
+    root.fittedHeight = 0
   }
 
   function takePopupFocus() {
@@ -113,7 +114,26 @@ BarWidget {
       return
     root.fittedHeight = wanted
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
-    Quickshell.execDetached(["sh", "-c", "hyprctl dispatch resizewindowpixel 'exact " + width + " " + wanted + ",title:^(Omarchy Safe Update)$' && hyprctl dispatch focuswindow 'title:^(Omarchy Safe Update)$' && hyprctl dispatch centerwindow 1"])
+    Quickshell.execDetached(["python3", "-c", root.fitScript(width, wanted)])
+  }
+
+  function fitScript(width, height) {
+    return "import json,subprocess\n"
+      + "title='Omarchy Safe Update'\n"
+      + "subprocess.run(['hyprctl','dispatch','resizewindowpixel','exact " + width + " " + height + ",title:^(Omarchy Safe Update)$'],check=False)\n"
+      + "clients=json.loads(subprocess.check_output(['hyprctl','clients','-j']))\n"
+      + "monitors=json.loads(subprocess.check_output(['hyprctl','monitors','-j']))\n"
+      + "win=next((c for c in clients if c.get('title')==title),None)\n"
+      + "if not win:\n raise SystemExit(0)\n"
+      + "mon=next((m for m in monitors if m.get('id')==win.get('monitor')),None)\n"
+      + "if not mon:\n raise SystemExit(0)\n"
+      + "x,y=win['at']\n"
+      + "w,h=win['size']\n"
+      + "max_y=mon['y']+mon['height']-h\n"
+      + "max_x=mon['x']+mon['width']-w\n"
+      + "nx=min(max(x, mon['x']), max_x)\n"
+      + "ny=min(max(y, mon['y']), max_y)\n"
+      + "if (nx,ny)!=(x,y):\n subprocess.run(['hyprctl','dispatch','movewindowpixel','exact %d %d,title:^(Omarchy Safe Update)$'%(nx,ny)],check=False)\n"
   }
 
   onPopupOpenChanged: {
