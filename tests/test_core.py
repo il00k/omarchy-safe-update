@@ -456,6 +456,38 @@ class TimerTests(unittest.TestCase):
                 if previous is not None:
                     os.environ["OSU_SKIP_SYSTEMCTL"] = previous
 
+    def test_failed_apply_does_not_disable_timers_that_were_already_on(self) -> None:
+        from unittest.mock import patch
+        from osu.timer import apply_schedule
+
+        calls: list[list[str]] = []
+
+        def runner(argv, timeout=20):
+            calls.append(list(argv))
+            from osu.runner import Result
+
+            return Result(list(argv), 0, "", "")
+
+        with TempHome():
+            previous = os.environ.pop("OSU_SKIP_SYSTEMCTL", None)
+            try:
+                real_lock = __import__("osu.state", fromlist=["exclusive_lock"]).exclusive_lock
+                seen = {"count": 0}
+
+                def flaky_lock(timeout=30):
+                    seen["count"] += 1
+                    if seen["count"] > 1:
+                        raise TimeoutError("another omarchy-safe-update run is in progress")
+                    return real_lock(timeout)
+
+                with patch("osu.state.exclusive_lock", flaky_lock):
+                    ok, _ = apply_schedule(load(), runner=runner)
+                self.assertFalse(ok)
+                self.assertNotIn(["systemctl", "--user", "disable", "--now", "omarchy-safe-update.timer"], calls)
+            finally:
+                if previous is not None:
+                    os.environ["OSU_SKIP_SYSTEMCTL"] = previous
+
     def test_disabled_timers_stay_disabled_when_a_retry_is_needed(self) -> None:
         from osu.timer import disable_timers, sync_retry_timer
 
