@@ -123,6 +123,8 @@ BarWidget {
     }
     if (wanted === root.fittedHeight && !root.fitPending)
       return
+    if (wanted !== root.fittingHeight)
+      root.fitAttempts = 0
     root.pendingHeight = wanted
     root.fittingHeight = wanted
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
@@ -179,6 +181,14 @@ BarWidget {
           Qt.callLater(root.fitWindow)
           return
         }
+        if (root.fitPending && root.pendingHeight !== root.fittingHeight) {
+          root.fitPending = false
+          root.fitAttempts = 0
+          Qt.callLater(root.fitWindow)
+        } else {
+          root.fitPending = false
+        }
+        return
       }
       if (root.fitPending || Math.round(statusWindow.implicitHeight) !== root.fittedHeight) {
         root.fitPending = false

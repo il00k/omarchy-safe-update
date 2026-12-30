@@ -226,6 +226,7 @@ class QmlApiTests(unittest.TestCase):
         self.assertIn("reserved", helper)
         self.assertIn("settingsBlock.y", source)
         self.assertIn("fitAttempts", source)
+        self.assertIn("pendingHeight !== root.fittingHeight", source)
         self.assertNotIn("centerwindow", source)
         self.assertNotIn("focuswindow", source)
         self.assertNotIn("exact 580", source)
