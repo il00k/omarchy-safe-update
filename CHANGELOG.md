@@ -12,3 +12,4 @@ First version of Omarchy Safe Update.
 - Optional OmaKeel scan before install.
 - Profiles for a single laptop, developer, gamer, and multi-machine note.
 - Documentation in `docs/`, plus security, contributing, and repository templates.
+- Firmware stays a separate Omarchy step. Metered checks accept ordinary `nmcli` output. Cancel, pause, category updates, and config restore fail closed instead of reporting a false success.

@@ -59,6 +59,20 @@ class GuardTests(unittest.TestCase):
             os.environ["OSU_NMCLI"] = str(script)
             self.assertEqual(metered_state(), "unknown")
 
+    def test_nmcli_guessed_no_with_loopback_unknown_is_unmetered(self) -> None:
+        with TempHome() as env:
+            os.environ.pop("OSU_METERED", None)
+            script = env.root / "nmcli"
+            script.write_text(
+                "#!/bin/sh\n"
+                "echo 'GENERAL.METERED: unknown'\n"
+                "echo 'GENERAL.METERED: no (guessed)'\n",
+                encoding="utf-8",
+            )
+            script.chmod(0o755)
+            os.environ["OSU_NMCLI"] = str(script)
+            self.assertEqual(metered_state(), "no")
+
     def test_unknown_metered_waits(self) -> None:
         with TempHome():
             os.environ["OSU_METERED"] = "maybe"

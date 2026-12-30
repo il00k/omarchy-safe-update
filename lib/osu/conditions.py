@@ -100,15 +100,18 @@ def metered_state(runner: Runner = run) -> str:
         value = line.split(":", 1)[-1].strip().lower()
         if not value:
             continue
-        if value in {"yes", "guess-yes"} or value.startswith("yes"):
+        # nmcli prints values such as "no (guessed)" and "yes (guessed)".
+        # Loopback and unused devices often report "unknown"; those must not
+        # hide a real yes/no from the active connection.
+        if value.startswith("yes") or value in {"guess-yes"}:
             return "yes"
-        if value in {"no", "guess-no"}:
+        if value.startswith("no") or value in {"guess-no"}:
             saw_no = True
         else:
             saw_unknown = True
-    if saw_unknown:
-        return "unknown"
-    return "no" if saw_no else "unknown"
+    if saw_no:
+        return "no"
+    return "unknown" if saw_unknown else "unknown"
 
 
 def metered_network(runner: Runner = run) -> bool:

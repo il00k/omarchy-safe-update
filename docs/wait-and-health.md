@@ -21,7 +21,7 @@ If `wait.enabled` is `false`, battery, metered, fullscreen, idle, and process wa
 | Free disk space | wait under 10 GB | Always checked. |
 | On battery | on | Waits while the laptop is discharging. A desktop on mains power does not wait. If battery status cannot be read, it waits. |
 | Minimum battery percent | `0` | `0` means wait whenever on battery. A higher number waits only below that percent. |
-| Metered network | on | Waits on a metered network. If metered status cannot be read, it waits. |
+| Metered network | on | Waits on a metered network. Ordinary `nmcli` values such as `no (guessed)` count as unmetered. Loopback `unknown` lines are ignored when another device reports yes or no. If no device reports a clear yes or no, it waits. |
 | Fullscreen app | on | Waits while Hyprland reports a fullscreen window. |
 | Idle time | `0` (off) | If you set minutes, waits until the computer has been idle that long. |
 | Process list | empty | Waits while any listed process name is running. |

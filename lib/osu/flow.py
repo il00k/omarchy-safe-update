@@ -119,8 +119,11 @@ def _check_and_download(
     count = check.pending_count(cfg, report)
     blocked = check.combined_update_blocked(cfg, report)
     held_notes = []
-    if report.get("firmware_held"):
-        held_notes.append(f"{len(report['firmware_held'])} firmware update(s) available (notify only)")
+    firmware = check.firmware_notices(report)
+    if firmware:
+        held_notes.append(
+            f"{len(firmware)} firmware update(s) available. Run: omarchy update firmware"
+        )
     if report.get("plugins_held"):
         held_notes.append(f"{len(report['plugins_held'])} plugin update(s) available (notify only)")
     if report.get("themes_held"):
@@ -203,6 +206,7 @@ def _check_and_download(
         color = "gray"
         label = "No system updates"
     notify.send(cfg, label, " ".join(detail_parts)[:300], event="ready", runner=runner)
+    _clear_cancel_flag()
     return _set(
         state,
         phase="ready" if count else "idle",
@@ -214,6 +218,7 @@ def _check_and_download(
         retry_needed=retry_needed,
         pending_count=count,
         approved_at="",
+        firmware_pending=len(firmware),
     )
 
 
@@ -257,6 +262,7 @@ def approve(
                 return state
         state["approved_at"] = iso()
         state["cancel_requested"] = False
+        _clear_cancel_flag()
         save_state(state)
     return continue_after_approval(cfg, dry_run=dry_run, runner=runner)
 
@@ -427,10 +433,13 @@ def _install(
         # No timeout: never kill an update that has already started.
         code = run_passthrough(argv)
         if code == 0 and not os.environ.get("OSU_OMARCHY_UPDATE"):
-            _run_separate_category_updates(cfg, dry_run=False)
+            ok, category_detail = _run_separate_category_updates(cfg, dry_run=False)
+            if not ok:
+                code = 1
+                state["category_error"] = category_detail
 
     if code != 0:
-        detail = f"omarchy update exited with status {code}."
+        detail = state.get("category_error") or f"omarchy update exited with status {code}."
         notify.send(cfg, "Update failed", detail, event="install_failed", runner=runner)
         append_history({"event": "install_failed", "code": code})
         return _set(state, phase="failed", color="orange", label="Failed", detail=detail)
@@ -454,6 +463,26 @@ def _install(
             last_result="health_failed",
         )
     notify.send(cfg, "Update finished", "Health checks passed.", event="done", runner=runner)
+    _clear_cancel_flag()
+    firmware_pending = int(state.get("firmware_pending") or 0)
+    if firmware_pending:
+        detail = (
+            "The last update finished and health checks passed. "
+            f"{firmware_pending} firmware update(s) still need: omarchy update firmware"
+        )
+        return _set(
+            state,
+            phase="idle",
+            color="gray",
+            label="Notices",
+            detail=detail,
+            packages=[],
+            pending_count=0,
+            approved_at="",
+            last_result="ok",
+            waiting_for=[],
+            retry_needed=False,
+        )
     return _set(
         state,
         phase="idle",
@@ -469,6 +498,13 @@ def _install(
     )
 
 
+def _clear_cancel_flag() -> None:
+    try:
+        cancel_flag().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _cancel_requested() -> bool:
     flag = cancel_flag()
     if flag.is_file():
@@ -478,10 +514,7 @@ def _cancel_requested() -> bool:
 
 
 def _cancelled_before_install(state: dict[str, Any]) -> dict[str, Any]:
-    try:
-        cancel_flag().unlink(missing_ok=True)
-    except OSError:
-        pass
+    _clear_cancel_flag()
     return _set(
         state,
         phase="ready" if state.get("pending_count") else "idle",
@@ -495,7 +528,7 @@ def _cancelled_before_install(state: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _run_separate_category_updates(cfg: dict[str, Any], *, dry_run: bool) -> None:
+def _run_separate_category_updates(cfg: dict[str, Any], *, dry_run: bool) -> tuple[bool, str]:
     cats = cfg["categories"]
     commands: list[list[str]] = []
     if cats.get("flatpak") and which("flatpak"):
@@ -506,14 +539,17 @@ def _run_separate_category_updates(cfg: dict[str, Any], *, dry_run: bool) -> Non
         commands.append(["omarchy", "plugin", "update"])
     if cats.get("themes") and which("omarchy"):
         commands.append(["omarchy", "theme", "update"])
-    if cats.get("firmware"):
+    if cats.get("firmware") or cfg.get("firmware_pending"):
         print("Firmware updates stay a separate Omarchy step. Run: omarchy update firmware")
     for argv in commands:
         if dry_run:
             print("dry-run: would run:", " ".join(argv))
             continue
         print("Updating", argv[0], "...")
-        run_passthrough(argv)
+        code = run_passthrough(argv)
+        if code != 0:
+            return False, f"{' '.join(argv)} exited with status {code}."
+    return True, ""
 
 
 def cancel() -> dict[str, Any]:
@@ -523,15 +559,13 @@ def cancel() -> dict[str, Any]:
         with exclusive_lock(timeout=2):
             state = load_state()
             if state.get("phase") == "installing":
-                try:
-                    cancel_flag().unlink(missing_ok=True)
-                except OSError:
-                    pass
+                _clear_cancel_flag()
                 print("Omarchy's update has already started and cannot be cancelled from here.")
                 return state
             if state.get("phase") in {"waiting", "ready", "preparing"}:
                 return _cancelled_before_install(state)
-            print("Cancel requested. The update will stop if it has not started yet.")
+            _clear_cancel_flag()
+            print("Nothing to cancel. Installation has not started.")
             return state
     except TimeoutError:
         print("Cancel requested. The update will stop if it has not started yet.")
@@ -550,7 +584,9 @@ def pause(until: str = "") -> dict[str, Any]:
             stamp = iso(utcnow() + timedelta(days=7))
         else:
             print("Pause accepts 1d, 1w, or no duration. Updates were not paused.")
+            state["pause_ok"] = False
             return state
+        state["pause_ok"] = True
         return _set(
             state,
             phase="paused",

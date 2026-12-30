@@ -76,11 +76,45 @@ def restore_config(archive: Path, destination: Path | None = None) -> None:
         source = tmp_path / "config"
         if not source.is_dir():
             raise OSError("backup archive did not contain the config folder")
-        for item in source.iterdir():
-            target = dest_root / item.name
-            if item.is_dir():
-                if target.exists():
-                    shutil.rmtree(target)
-                shutil.copytree(item, target, symlinks=False)
-            else:
-                shutil.copy2(item, target)
+        dest_root = dest_root.resolve()
+        _restore_tree(source, dest_root)
+
+
+def _inside(root: Path, path: Path) -> bool:
+    try:
+        path.resolve().relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _prepare_parent(dest_root: Path, target: Path) -> None:
+    current = dest_root
+    for part in target.relative_to(dest_root).parts[:-1]:
+        current = current / part
+        if current.is_symlink() or current.is_file():
+            current.unlink()
+        current.mkdir(exist_ok=True)
+        if not _inside(dest_root, current):
+            raise OSError(f"refusing to restore outside the config folder: {target}")
+
+
+def _restore_tree(source: Path, dest_root: Path) -> None:
+    for item in sorted(source.rglob("*")):
+        relative = item.relative_to(source)
+        target = dest_root / relative
+        _prepare_parent(dest_root, target)
+        if not _inside(dest_root, target.parent):
+            raise OSError(f"refusing to restore outside the config folder: {relative}")
+        if item.is_dir():
+            if target.is_symlink() or target.is_file():
+                target.unlink()
+            target.mkdir(exist_ok=True)
+            continue
+        if not item.is_file():
+            continue
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        shutil.copy2(item, target, follow_symlinks=False)

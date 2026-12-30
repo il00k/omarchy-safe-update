@@ -59,7 +59,7 @@ retry_minutes = 15
 | `snap` | `true` | Snap apps. After `omarchy update`, this app runs `snap refresh` if Snap is installed. |
 | `plugins` | `false` | Omarchy plugins. Off means notify only. On means also run `omarchy plugin update` after approval. |
 | `themes` | `false` | Omarchy themes. Off means notify only. On means also run `omarchy theme update` after approval. |
-| `firmware` | `false` | Firmware. This app never installs firmware. If firmware is waiting, it tells you to run `omarchy update firmware`. |
+| `firmware` | `false` | Firmware. This app never installs firmware, even when this is on. If firmware is waiting, it tells you to run `omarchy update firmware`. Firmware alone does not start `omarchy update`. |
 | `cleanup` | `false` | Orphan packages. Shown in status when on. Cleanup itself stays inside Omarchy's update. |
 | `extra_apps` | `false` | Reserved. Not used in this version. |
 | `self` | `false` | Reserved. This app does not update itself. |

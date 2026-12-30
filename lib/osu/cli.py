@@ -67,7 +67,9 @@ def cmd_cancel(_args: argparse.Namespace) -> int:
 
 
 def cmd_pause(args: argparse.Namespace) -> int:
-    flow.pause(args.until or "")
+    state = flow.pause(args.until or "")
+    if not state.get("pause_ok"):
+        return 1
     print("Updates paused.")
     return 0
 

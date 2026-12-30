@@ -302,7 +302,13 @@ def pending_count(cfg: dict[str, Any], report: dict[str, Any]) -> int:
     """Count every enabled category, not just repo packages."""
     total = len(report.get("system") or [])
     cats = cfg["categories"]
-    for key in ("aur", "mise", "flatpak", "snap", "firmware", "plugins", "themes"):
+    for key in ("aur", "mise", "flatpak", "snap", "plugins", "themes"):
         if cats.get(key):
             total += len(report.get(key) or [])
     return total
+
+
+def firmware_notices(report: dict[str, Any]) -> list[str]:
+    """Firmware is never installed by this app, even when the category is on."""
+    found = list(report.get("firmware") or []) + list(report.get("firmware_held") or [])
+    return found

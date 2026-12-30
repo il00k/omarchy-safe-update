@@ -141,6 +141,93 @@ class FlowTests(unittest.TestCase):
             os.environ["OSU_MISE_CHECK"] = str(script)
             self.assertEqual(check_mise(), [])
 
+    def test_firmware_only_is_a_notice_not_an_install(self) -> None:
+        with TempHome() as env:
+            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
+            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            os.environ["OSU_FIRMWARE_CHECK"] = str(env.root / "firmware")
+            Path(os.environ["OSU_FIRMWARE_CHECK"]).write_text(
+                "#!/bin/sh\necho '{\"Devices\":[{\"Name\":\"SSD\"}]}'\n",
+                encoding="utf-8",
+            )
+            Path(os.environ["OSU_FIRMWARE_CHECK"]).chmod(0o755)
+            cfg = load()
+            cfg["categories"]["firmware"] = True
+            state = check_now(cfg, dry_run=True)
+            self.assertEqual(state["pending_count"], 0)
+            self.assertEqual(state["phase"], "idle")
+            self.assertIn("firmware", state["detail"].lower())
+            self.assertIn("omarchy update firmware", state["detail"])
+
+    def test_stale_cancel_flag_does_not_block_later_install(self) -> None:
+        with TempHome() as env:
+            from osu.paths import cancel_flag
+
+            cancel_flag().parent.mkdir(parents=True, exist_ok=True)
+            cancel_flag().write_text("1\n", encoding="utf-8")
+            cancel()
+            self.assertFalse(cancel_flag().exists())
+            mock = env.root / "omarchy-update"
+            log = env.root / "update.log"
+            mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
+            mock.chmod(0o755)
+            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
+            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            cfg = load()
+            cfg["backup"]["require_snapshot"] = False
+            cfg["health"]["network"] = False
+            cfg["health"]["display"] = False
+            cfg["health"]["shell"] = False
+            cfg["health"]["retry_seconds"] = 0
+            cfg["wait"]["enabled"] = False
+            check_now(cfg, dry_run=True)
+            state = approve(cfg, assume_yes=True, dry_run=False)
+            self.assertTrue(log.exists())
+            self.assertEqual(state["last_result"], "ok")
+
+    def test_category_update_failure_is_reported(self) -> None:
+        from osu.flow import _run_separate_category_updates
+        from unittest.mock import patch
+
+        cfg = load()
+        cfg["categories"]["flatpak"] = True
+        cfg["categories"]["snap"] = False
+        cfg["categories"]["plugins"] = False
+        cfg["categories"]["themes"] = False
+        with patch("osu.flow.which", side_effect=lambda name: "/usr/bin/flatpak" if name == "flatpak" else None):
+            with patch("osu.flow.run_passthrough", return_value=1):
+                ok, detail = _run_separate_category_updates(cfg, dry_run=False)
+        self.assertFalse(ok)
+        self.assertIn("flatpak update", detail)
+
+    def test_restore_does_not_follow_or_wipe_config_symlinks(self) -> None:
+        with TempHome() as env:
+            config = xdg_config_home()
+            config.mkdir(parents=True, exist_ok=True)
+            outside = env.root / "outside.txt"
+            outside.write_text("keep\n", encoding="utf-8")
+            (config / "marker.txt").write_text("before\n", encoding="utf-8")
+            folder = config / "app"
+            folder.mkdir()
+            (folder / "saved.txt").write_text("saved\n", encoding="utf-8")
+            create_backup()
+            (config / "marker.txt").unlink()
+            (config / "marker.txt").symlink_to(outside)
+            (folder / "extra.txt").write_text("extra\n", encoding="utf-8")
+            restore_config(sorted((env.home / ".local/state/omarchy-safe-update/backups").glob("*.tar.gz"))[-1])
+            self.assertEqual((config / "marker.txt").read_text(encoding="utf-8"), "before\n")
+            self.assertFalse((config / "marker.txt").is_symlink())
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep\n")
+            self.assertEqual((folder / "extra.txt").read_text(encoding="utf-8"), "extra\n")
+
+    def test_rejected_pause_cli_fails(self) -> None:
+        with TempHome():
+            self.assertEqual(main(["pause", "2d"]), 1)
+            self.assertNotEqual(load_state().get("phase"), "paused")
+
     def test_restore_writes_dot_config(self) -> None:
         with TempHome() as env:
             config = xdg_config_home()

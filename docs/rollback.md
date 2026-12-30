@@ -45,7 +45,7 @@ This uses the latest backup. Type `yes` to continue. To restore a specific archi
 omarchy-safe-update restore-config ~/.local/state/omarchy-safe-update/backups/config-YYYYMMDDTHHMMSSZ.tar.gz
 ```
 
-Restore copies the backup into `~/.config` (or `XDG_CONFIG_HOME`). It refuses archives that try to write outside that folder, and it skips symlinks inside the archive.
+Restore copies the backup into `~/.config` (or `XDG_CONFIG_HOME`). It refuses archives that try to write outside that folder, and it skips symlinks inside the archive. If a live config path is a symlink, restore replaces that symlink instead of writing through it. Extra files that were not in the backup are left in place.
 
 ## If health checks fail
 
