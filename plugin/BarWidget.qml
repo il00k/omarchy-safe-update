@@ -114,13 +114,31 @@ BarWidget {
       return
     root.fittedHeight = wanted
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
-    Quickshell.execDetached(["python3", "-c", root.fitScript(width, wanted)])
+    fitProcess.command = ["python3", "-c", root.fitScript(width, wanted)]
+    fitProcess.running = true
   }
 
   function fitScript(width, height) {
-    return "import json,subprocess\n"
+    return "import json,subprocess,sys\n"
       + "title='Omarchy Safe Update'\n"
-      + "subprocess.run(['hyprctl','dispatch','resizewindowpixel','exact " + width + " " + height + ",title:^(Omarchy Safe Update)$'],check=False)\n"
+      + "def dispatch(lua, legacy):\n"
+      + "    result=subprocess.run(['hyprctl','dispatch',lua],capture_output=True,text=True)\n"
+      + "    if result.returncode==0 and result.stdout.strip()=='ok':\n"
+      + "        return True\n"
+      + "    fallback=subprocess.run(['hyprctl','dispatch',*legacy],capture_output=True,text=True)\n"
+      + "    if fallback.returncode==0 and fallback.stdout.strip() in {'ok',''}:\n"
+      + "        return True\n"
+      + "    sys.stderr.write('Could not resize the Safe Update window. Lua dispatch: %s %s Legacy dispatch: %s %s\\n' % (result.stdout.strip(), result.stderr.strip(), fallback.stdout.strip(), fallback.stderr.strip()))\n"
+      + "    return False\n"
+      + "clients=json.loads(subprocess.check_output(['hyprctl','clients','-j']))\n"
+      + "win=next((c for c in clients if c.get('title')==title),None)\n"
+      + "if not win:\n"
+      + "    sys.stderr.write('Could not find the Safe Update window to resize it.\\n')\n"
+      + "    raise SystemExit(1)\n"
+      + "address=win.get('address') or ''\n"
+      + "window='address:'+address\n"
+      + "if not dispatch('hl.dsp.window.resize({ window = \"%s\", x = %d, y = %d })' % (window, " + width + ", " + height + "), ['resizewindowpixel','exact " + width + " " + height + ",address:'+address]):\n"
+      + "    raise SystemExit(1)\n"
       + "clients=json.loads(subprocess.check_output(['hyprctl','clients','-j']))\n"
       + "monitors=json.loads(subprocess.check_output(['hyprctl','monitors','-j']))\n"
       + "win=next((c for c in clients if c.get('title')==title),None)\n"
@@ -133,7 +151,22 @@ BarWidget {
       + "max_x=mon['x']+mon['width']-w\n"
       + "nx=min(max(x, mon['x']), max_x)\n"
       + "ny=min(max(y, mon['y']), max_y)\n"
-      + "if (nx,ny)!=(x,y):\n subprocess.run(['hyprctl','dispatch','movewindowpixel','exact %d %d,title:^(Omarchy Safe Update)$'%(nx,ny)],check=False)\n"
+      + "if (nx,ny)!=(x,y) and not dispatch('hl.dsp.window.move({ window = \"%s\", x = %d, y = %d })' % (window, nx, ny), ['movewindowpixel','exact %d %d,address:%s'%(nx,ny,address)]):\n"
+      + "    raise SystemExit(1)\n"
+  }
+
+  Process {
+    id: fitProcess
+    stderr: StdioCollector {
+      onStreamFinished: {
+        if (text.trim())
+          root.actionNote = text.trim()
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && root.actionNote === "")
+        root.actionNote = "Could not resize the Safe Update window."
+    }
   }
 
   onPopupOpenChanged: {
