@@ -63,7 +63,9 @@ def icon_state(status: dict[str, Any]) -> str:
         return "current"
     if status.get("retry_needed") or phase == "waiting":
         return "retry"
-    if phase in {"ready", "installing", "health"} or int(status.get("package_count") or 0) > 0:
+    categories = status.get("categories") or {}
+    notices = list(categories.get("plugins") or []) + list(categories.get("themes") or [])
+    if phase in {"ready", "installing", "health"} or int(status.get("package_count") or 0) > 0 or notices:
         return "updates"
     return "current"
 

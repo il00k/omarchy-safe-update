@@ -24,6 +24,8 @@ class IconStateTests(unittest.TestCase):
         self.assertEqual(icon_state({"phase": "paused", "label": "Paused", "package_count": 3}), "current")
         self.assertEqual(icon_state({"phase": "checking", "label": "Checking", "package_count": 2}), "current")
         self.assertEqual(icon_state({"phase": "paused", "label": "Paused", "retry_needed": True, "package_count": 3}), "current")
+        self.assertEqual(icon_state({"phase": "idle", "label": "No updates", "package_count": 0, "categories": {"plugins": ["crmne.omastats", "io.github.il00k.omakeel"]}}), "updates")
+        self.assertEqual(icon_glyph({"phase": "idle", "label": "No updates", "package_count": 0, "categories": {"plugins": ["crmne.omastats"]}}), "▲")
 
 
 class StatusPayloadTests(unittest.TestCase):

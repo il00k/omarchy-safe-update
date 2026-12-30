@@ -25,8 +25,8 @@ The installer adds a Hyprland window rule so that window floats and opens center
 
 The window shows:
 
-- a status line: Up to date, Updates available, Retry pending, or Error, with the matching icon
-- the last check time
+- a status line: Up to date, Updates available, Plugin updates available, Retry pending, or Error, with the matching icon
+- the last check time in local time, such as Today 2:46 PM
 - pending system updates, by package name
 - pending plugin updates, by plugin name
 - **Check**

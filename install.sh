@@ -214,13 +214,12 @@ install_window_rule() {
   cat >"$lua_rule" <<'EOF'
 -- Managed by omarchy-safe-update. Do not edit; reinstall to restore.
 -- Float and center the Safe Update status window.
-o.window({ class = "^org.quickshell$", title = "^Omarchy Safe Update$" }, { float = true, center = true, size = { 560, 520 } })
+o.window({ class = "^org.quickshell$", title = "^Omarchy Safe Update$" }, { float = true, center = true })
 EOF
   cat >"$conf_rule" <<'EOF'
 # Managed by omarchy-safe-update. Do not edit; reinstall to restore.
 windowrulev2 = float, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
 windowrulev2 = center, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
-windowrulev2 = size 560 520, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
 EOF
   if [[ -e $lua_main || -L $lua_main ]]; then
     lua_target="$(hypr_config_target "$lua_main")" || return 1
