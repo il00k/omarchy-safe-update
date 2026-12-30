@@ -30,7 +30,7 @@ def _set(state: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     timer.sync_retry_timer(
         bool(state.get("retry_needed"))
         and not _paused(state)
-        and state.get("timers_enabled", True)
+        and timer.timers_allowed()
     )
     return state
 
@@ -48,19 +48,29 @@ def _paused(state: dict[str, Any]) -> bool:
 def clear_expired_pause(state: dict[str, Any]) -> dict[str, Any]:
     if state.get("phase") == "paused" and not _paused(state):
         state["paused_until"] = ""
-        state["detail"] = "The pause ended."
-        if state.get("retry_needed"):
+        saved = state.pop("paused_from", None)
+        if isinstance(saved, dict) and saved.get("phase") in {"ready", "waiting", "failed", "idle"}:
+            state["phase"] = saved["phase"]
+            state["label"] = saved.get("label") or state.get("label")
+            state["color"] = saved.get("color") or "gray"
+            state["detail"] = saved.get("detail") or "The pause ended."
+            if saved.get("last_result"):
+                state["last_result"] = saved["last_result"]
+        elif state.get("retry_needed"):
             state["phase"] = "waiting"
             state["label"] = "Waiting"
             state["color"] = "orange"
+            state["detail"] = "The pause ended."
         elif int(state.get("pending_count") or 0) > 0:
             state["phase"] = "ready"
             state["label"] = "Updates ready"
-            state["color"] = "blue"
+            state["color"] = "orange" if state.get("risk") in {"medium", "high"} else "blue"
+            state["detail"] = "The pause ended."
         else:
             state["phase"] = "idle"
             state["label"] = "Not checked yet" if not state.get("checked") else "No updates"
             state["color"] = "gray"
+            state["detail"] = "The pause ended."
         save_state(state)
         timer.sync_retry_timer(bool(state.get("retry_needed")) and state.get("timers_enabled", True))
     return state
@@ -643,6 +653,13 @@ def pause(until: str = "") -> dict[str, Any]:
             state["pause_ok"] = False
             return state
         state["pause_ok"] = True
+        paused_from = {
+            "phase": state.get("phase"),
+            "label": state.get("label"),
+            "color": state.get("color"),
+            "detail": state.get("detail"),
+            "last_result": state.get("last_result"),
+        }
         return _set(
             state,
             phase="paused",
@@ -650,6 +667,7 @@ def pause(until: str = "") -> dict[str, Any]:
             label="Paused",
             detail="Updates are paused." + (f" Until {stamp}." if stamp else ""),
             paused_until=stamp,
+            paused_from=paused_from,
             approved_at="",
         )
 

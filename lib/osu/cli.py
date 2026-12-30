@@ -168,6 +168,9 @@ def cmd_timer(args: argparse.Namespace) -> int:
     except FileExistsError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    except TimeoutError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     return 1
 
 

@@ -75,6 +75,10 @@ def cancel_flag() -> Path:
     return state_dir() / "cancel.flag"
 
 
+def timers_disabled_flag() -> Path:
+    return state_dir() / "timers.disabled"
+
+
 def pkg_cache_dir() -> Path:
     return cache_dir() / "pkg"
 
