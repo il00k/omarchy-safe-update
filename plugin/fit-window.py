@@ -89,16 +89,43 @@ def clear_anchor() -> None:
         pass
 
 
+def session_path() -> str:
+    return os.path.join(os.path.dirname(anchor_path()), "fit-session")
+
+
+def write_session(value: int) -> None:
+    path = session_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(str(value))
+
+
+def session_matches(expected: int | None) -> bool:
+    if expected is None:
+        return True
+    try:
+        with open(session_path(), encoding="utf-8") as handle:
+            return int(handle.read().strip()) == expected
+    except (OSError, ValueError):
+        return False
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "clear":
         clear_anchor()
         return 0
-    if len(argv) not in {3, 4}:
-        sys.stderr.write("Usage: fit-window.py WIDTH HEIGHT [help|help-start|restore]\n")
+    if len(argv) == 3 and argv[1] == "session":
+        write_session(pixel(argv[2]))
+        return 0
+    if len(argv) not in {3, 4, 5}:
+        sys.stderr.write("Usage: fit-window.py WIDTH HEIGHT [help|help-start|restore] [SESSION]\n")
         return 2
     width = pixel(argv[1])
     height = pixel(argv[2])
-    mode = argv[3] if len(argv) == 4 else "grow"
+    mode = argv[3] if len(argv) >= 4 else "grow"
+    session = pixel(argv[4]) if len(argv) == 5 else None
+    if not session_matches(session):
+        return 0
     window_info = find_window(clients())
     if not window_info:
         sys.stderr.write("Could not find the Safe Update window to resize it.\n")
@@ -108,6 +135,7 @@ def main(argv: list[str]) -> int:
     keep_x = pixel(window_info["at"][0])
     keep_y = pixel(window_info["at"][1])
     if mode == "help-start":
+        clear_anchor()
         save_anchor(keep_x, keep_y)
         mode = "help"
     elif mode == "help":
@@ -129,6 +157,8 @@ def main(argv: list[str]) -> int:
         reserved = monitor.get("reserved") or [0, 0, 0, 0]
         work_bottom = pixel(monitor["y"]) + logical_h - pixel(reserved[3])
         height = min(height, max(1, work_bottom - keep_y))
+    if not session_matches(session):
+        return 0
     resized = dispatch(
         'hl.dsp.window.resize({ window = "%s", x = %d, y = %d })' % (window, width, height),
         ["resizewindowpixel", "exact %d %d,address:%s" % (width, height, address)],
@@ -151,6 +181,8 @@ def main(argv: list[str]) -> int:
     else:
         next_x, next_y = place(keep_x, keep_y, current_w, current_h, monitor)
     if (next_x, next_y) != (current_x, current_y):
+        if not session_matches(session):
+            return 0
         moved = dispatch(
             'hl.dsp.window.move({ window = "%s", x = %d, y = %d })' % (window, next_x, next_y),
             ["movewindowpixel", "exact %d %d,address:%s" % (next_x, next_y, address)],

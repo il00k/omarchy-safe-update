@@ -33,11 +33,22 @@ BarWidget {
     root.fittedHeight = 0
     root.fitPending = false
     root.fitAttempts = 0
-    root.clearHelpAnchor()
+    root.bumpFitSession()
   }
 
-  function clearHelpAnchor() {
-    clearAnchorProcess.running = true
+  function bumpFitSession() {
+    root.fitSession += 1
+    root.sessionPending = true
+    if (sessionProcess.running) {
+      root.sessionQueued = true
+      return
+    }
+    root.writeFitSession()
+  }
+
+  function writeFitSession() {
+    sessionProcess.command = ["python3", root.fitHelperPath(), "session", String(root.fitSession)]
+    sessionProcess.running = true
   }
 
   function takePopupFocus() {
@@ -128,10 +139,18 @@ BarWidget {
   property bool helpAnchorSaved: false
   property bool checkRunning: false
   property bool checkAwaitingStatus: false
+  property int fitSession: 0
+  property int fittingSession: 0
+  property bool sessionPending: false
+  property bool sessionQueued: false
 
   function fitWindow() {
     if (!root.popupOpen)
       return
+    if (root.sessionPending || sessionProcess.running) {
+      root.fitPending = true
+      return
+    }
     var wanted = Math.round(statusWindow.implicitHeight)
     if (fitProcess.running) {
       root.fitPending = true
@@ -147,11 +166,14 @@ BarWidget {
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
     var mode = "grow"
     if (root.helpOpen)
-      mode = root.helpAnchorSaved ? "help" : "help-start"
+      mode = (root.helpAnchorSaved || root.restoreHelpAnchor) ? "help" : "help-start"
     else if (root.restoreHelpAnchor)
       mode = "restore"
     root.fittingMode = mode
-    fitProcess.command = ["python3", root.fitHelperPath(), String(width), String(wanted), mode]
+    root.fittingSession = root.fitSession
+    if (mode === "help-start")
+      root.helpAnchorSaved = true
+    fitProcess.command = ["python3", root.fitHelperPath(), String(width), String(wanted), mode, String(root.fitSession)]
     fitProcess.running = true
   }
 
@@ -235,6 +257,14 @@ BarWidget {
       }
     }
     onExited: function(exitCode) {
+      if (root.fittingSession !== root.fitSession) {
+        root.fittedHeight = 0
+        root.fitPending = false
+        root.fitAttempts = 0
+        if (root.popupOpen)
+          Qt.callLater(root.fitWindow)
+        return
+      }
       if (!root.popupOpen) {
         root.fittedHeight = 0
         root.fitPending = false
@@ -281,7 +311,7 @@ BarWidget {
     if (root.popupOpen) {
       root.restoreHelpAnchor = false
       root.helpAnchorSaved = false
-      root.clearHelpAnchor()
+      root.bumpFitSession()
       root.takePopupFocus()
     }
   }
@@ -296,6 +326,9 @@ BarWidget {
     if (!root.helpOpen) {
       root.restoreHelpAnchor = true
       root.helpAnchorSaved = false
+    } else if (root.restoreHelpAnchor) {
+      root.restoreHelpAnchor = false
+      root.helpAnchorSaved = true
     }
     root.revealSettings()
     root.fitWindow()
@@ -658,8 +691,17 @@ BarWidget {
   }
 
   Process {
-    id: clearAnchorProcess
-    command: ["python3", root.fitHelperPath(), "clear"]
+    id: sessionProcess
+    onExited: {
+      if (root.sessionQueued) {
+        root.sessionQueued = false
+        root.writeFitSession()
+        return
+      }
+      root.sessionPending = false
+      if (root.popupOpen)
+        Qt.callLater(root.fitWindow)
+    }
   }
 
   Process {

@@ -301,6 +301,129 @@ class FitWindowTests(unittest.TestCase):
             self.assertEqual(state["window"]["at"], [200, 160])
             self.assertFalse(anchor.exists())
 
+    def test_help_retry_keeps_the_first_saved_anchor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            hyprctl = bindir / "hyprctl"
+            hyprctl.write_text(FAKE_HYPRCTL, encoding="utf-8")
+            hyprctl.chmod(hyprctl.stat().st_mode | stat.S_IEXEC)
+            state_path = Path(tmp) / "state.json"
+            state_home = Path(tmp) / "state"
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "window": {
+                            "title": "Omarchy Safe Update",
+                            "address": "0xabc",
+                            "monitor": 0,
+                            "at": [200, 160],
+                            "size": [920, 500],
+                        },
+                        "monitor": {
+                            "id": 0,
+                            "x": 0,
+                            "y": 0,
+                            "width": 1366,
+                            "height": 768,
+                            "scale": 1,
+                            "transform": 0,
+                            "reserved": [0, 20, 0, 0],
+                        },
+                        "resize_to": [920, 653],
+                        "dispatches": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+            env["OSU_FIT_STATE"] = str(state_path)
+            env["XDG_STATE_HOME"] = str(state_home)
+            started = subprocess.run(
+                [sys.executable, str(FIT), "920", "653", "help-start"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state["window"]["at"] = [200, 115]
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            retried = subprocess.run(
+                [sys.executable, str(FIT), "920", "653", "help"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(retried.returncode, 0, retried.stderr)
+            anchor = json.loads((state_home / "omarchy-safe-update" / "help-anchor.json").read_text(encoding="utf-8"))
+            self.assertEqual(anchor, {"x": 200, "y": 160})
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["window"]["at"], [200, 160])
+
+    def test_stale_fit_session_does_not_move_the_window(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            hyprctl = bindir / "hyprctl"
+            hyprctl.write_text(FAKE_HYPRCTL, encoding="utf-8")
+            hyprctl.chmod(hyprctl.stat().st_mode | stat.S_IEXEC)
+            state_path = Path(tmp) / "state.json"
+            state_home = Path(tmp) / "state"
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "window": {
+                            "title": "Omarchy Safe Update",
+                            "address": "0xabc",
+                            "monitor": 0,
+                            "at": [200, 160],
+                            "size": [920, 500],
+                        },
+                        "monitor": {
+                            "id": 0,
+                            "x": 0,
+                            "y": 0,
+                            "width": 1366,
+                            "height": 768,
+                            "scale": 1,
+                            "transform": 0,
+                            "reserved": [0, 20, 0, 0],
+                        },
+                        "resize_to": [920, 653],
+                        "dispatches": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+            env["OSU_FIT_STATE"] = str(state_path)
+            env["XDG_STATE_HOME"] = str(state_home)
+            bumped = subprocess.run(
+                [sys.executable, str(FIT), "session", "2"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(bumped.returncode, 0, bumped.stderr)
+            stale = subprocess.run(
+                [sys.executable, str(FIT), "920", "653", "grow", "1"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(stale.returncode, 0, stale.stderr)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["window"]["at"], [200, 160])
+            self.assertEqual(state["window"]["size"], [920, 500])
+            self.assertEqual(state["dispatches"], [])
+
     def test_open_and_close_keep_the_same_rounded_position(self) -> None:
         opened, state = self.run_fit((243.4, 65.4), (580, 538), (580, 653))
         self.assertEqual(opened.returncode, 0, opened.stderr)
