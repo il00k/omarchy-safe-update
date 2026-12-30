@@ -187,6 +187,7 @@ def run_passthrough(
             os._exit(127)
     pending = ""
     stdin_fd = None
+    term_fd = None
     old_term = None
     old_handler = signal.getsignal(signal.SIGINT)
 
@@ -198,9 +199,10 @@ def run_passthrough(
 
     try:
         stdin_fd = sys.stdin.fileno()
+        term_fd = stdin_fd
         if sys.stdin.isatty():
-            old_term = termios.tcgetattr(stdin_fd)
-            tty.setraw(stdin_fd)
+            old_term = termios.tcgetattr(term_fd)
+            tty.setraw(term_fd)
     except (OSError, termios.error, ValueError):
         stdin_fd = None
     signal.signal(signal.SIGINT, _forward_interrupt)
@@ -241,8 +243,8 @@ def run_passthrough(
             on_line(pending)
     finally:
         signal.signal(signal.SIGINT, old_handler)
-        if old_term is not None and stdin_fd is not None:
-            termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_term)
+        if old_term is not None and term_fd is not None:
+            termios.tcsetattr(term_fd, termios.TCSADRAIN, old_term)
         os.close(fd)
     _pid, status = os.waitpid(pid, 0)
     return os.waitstatus_to_exitcode(status)

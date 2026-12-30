@@ -9,7 +9,7 @@ from typing import Any
 
 from osu.paths import ensure_private_dir, progress_file, state_dir
 
-STATES = {"queued", "downloading", "installing", "done", "failed"}
+STATES = {"queued", "pending", "downloading", "installing", "done", "failed"}
 
 _DOWNLOADING = re.compile(r"^(?P<name>\S+)\s+downloading\.\.\.\s*$")
 _PERCENT = re.compile(
@@ -104,7 +104,7 @@ def note_check_step(name: str, *, done: bool, failed: bool = False) -> dict[str,
     elif done:
         found["state"] = "done"
     else:
-        found["state"] = "downloading"
+        found["state"] = "pending"
     data["items"] = items
     data["total"] = len(items)
     data["completed"] = sum(1 for item in items if item.get("state") in {"done", "failed"})

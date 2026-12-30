@@ -232,7 +232,19 @@ def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
         "errors": [],
         "news": [],
     }
-    progress.note_check_step("System packages", done=False)
+    for step in (
+        "System packages",
+        "AUR packages",
+        "Dev tools",
+        "Flatpak",
+        "Snap",
+        "Firmware",
+        "Plugins",
+        "Themes",
+        "Orphan packages",
+        "Arch news",
+    ):
+        progress.note_check_step(step, done=False)
     packages, error = check_system(runner)
     if error:
         report["errors"].append(error)
@@ -251,39 +263,53 @@ def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
     else:
         report["mise_held"] = check_mise(runner)
     progress.note_check_step("Dev tools", done=True)
+    progress.note_check_step("Flatpak", done=False)
     if which("flatpak") or os.environ.get("OSU_FLATPAK_CHECK"):
         pending = check_flatpak(runner)
         if cats.get("flatpak"):
             report["flatpak"] = pending
         else:
             report["flatpak_held"] = pending
+    progress.note_check_step("Flatpak", done=True)
+    progress.note_check_step("Snap", done=False)
     if which("snap") or os.environ.get("OSU_SNAP_CHECK"):
         pending = check_snap(runner)
         if cats.get("snap"):
             report["snap"] = pending
         else:
             report["snap_held"] = pending
+    progress.note_check_step("Snap", done=True)
+    progress.note_check_step("Firmware", done=False)
     firmware = check_firmware(runner)
     if cats.get("firmware"):
         report["firmware"] = firmware
     else:
         report["firmware_held"] = firmware
+    progress.note_check_step("Firmware", done=True)
+    progress.note_check_step("Plugins", done=False)
     plugins = check_plugins(runner)
     if cats.get("plugins"):
         report["plugins"] = plugins
     else:
         report["plugins_held"] = plugins
+    progress.note_check_step("Plugins", done=True)
+    progress.note_check_step("Themes", done=False)
     themes = check_themes(runner)
     if cats.get("themes"):
         report["themes"] = themes
     else:
         report["themes_held"] = themes
+    progress.note_check_step("Themes", done=True)
+    progress.note_check_step("Orphan packages", done=False)
     orphans = check_orphans(runner)
     if cats.get("cleanup"):
         report["cleanup"] = orphans
     else:
         report["cleanup_held"] = orphans
+    progress.note_check_step("Orphan packages", done=True)
+    progress.note_check_step("Arch news", done=False)
     report["news"] = fetch_arch_news()
+    progress.note_check_step("Arch news", done=True)
     return report
 
 

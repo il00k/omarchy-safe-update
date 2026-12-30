@@ -164,8 +164,8 @@ def _check_and_download(
     dry_run: bool,
     runner: Runner,
 ) -> dict[str, Any]:
-    _set(state, phase="checking", color="gray", label="Checking", detail="Looking for updates.")
-    progress.start_activity("checking", "Checking")
+    _set(state, phase="checking", color="gray", label="Checking…", detail="Looking for updates.")
+    progress.start_activity("checking", "Checking…")
     report = check.collect(cfg, runner)
     packages = check.pending_install_packages(report)
     count = check.pending_count(cfg, report)

@@ -159,7 +159,11 @@ if [[ -e $HELPER ]]; then
 fi
 
 if [[ -e $SUDOERS ]]; then
-  LEFTOVER+=("sudoers file $SUDOERS — remove with: sudo rm -f $SUDOERS")
+  if sudo -n rm -f -- "$SUDOERS" 2>/dev/null; then
+    :
+  else
+    LEFTOVER+=("sudoers file $SUDOERS — remove with: sudo rm -f $SUDOERS")
+  fi
 fi
 
 echo "Removed omarchy-safe-update timers, program files, and the bar plugin when they belonged to this app."

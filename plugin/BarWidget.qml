@@ -42,6 +42,8 @@ BarWidget {
   }
 
   function statusTitle() {
+    if (root.checkRunning || (root.statusData && root.statusData.phase === "checking"))
+      return "Checking…"
     var state = root.iconState()
     if (state === "error")
       return "Error"
@@ -114,6 +116,8 @@ BarWidget {
   property int fittingHeight: 0
   property int fitAttempts: 0
   property bool fitPending: false
+  property bool restoreHelpAnchor: false
+  property bool checkRunning: false
 
   function fitWindow() {
     if (!root.popupOpen)
@@ -124,14 +128,19 @@ BarWidget {
       root.pendingHeight = wanted
       return
     }
-    if (wanted === root.fittedHeight && !root.fitPending)
+    if (wanted === root.fittedHeight && !root.fitPending && !root.restoreHelpAnchor)
       return
     if (wanted !== root.fittingHeight)
       root.fitAttempts = 0
     root.pendingHeight = wanted
     root.fittingHeight = wanted
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
-    fitProcess.command = ["python3", root.fitHelperPath(), String(width), String(wanted)]
+    var mode = "grow"
+    if (root.helpOpen)
+      mode = "help"
+    else if (root.restoreHelpAnchor)
+      mode = "restore"
+    fitProcess.command = ["python3", root.fitHelperPath(), String(width), String(wanted), mode]
     fitProcess.running = true
   }
 
@@ -197,7 +206,7 @@ BarWidget {
       },
       {
         title: "Pause or uninstall",
-        body: "Pause from a terminal: omarchy-safe-update pause 1d, pause 1w, or pause with no duration until you run omarchy-safe-update resume. A manual check does not clear a pause.\n\nTo uninstall, run ./uninstall.sh from the cloned repository. That removes the program, timers, bar plugin, and app menu entry when they belong to this app. Your config and history stay unless you delete them."
+        body: "Pause from a terminal: omarchy-safe-update pause 1d, pause 1w, or pause with no duration until you run omarchy-safe-update resume. A manual check does not clear a pause.\n\nTo uninstall, run ./uninstall.sh from the cloned repository. That removes the program, timers, bar plugin, app menu entry, and Hyprland rules when they belong to this app. It deletes ~/.local/share/omarchy-safe-update. Config backups stay in ~/.local/state/omarchy-safe-update/backups, and your config and history stay unless you delete them.\n\nIf the optional download helper is installed, uninstall tries to remove /usr/local/libexec/omarchy-safe-update-download and /etc/sudoers.d/omarchy-safe-update-download. If it cannot, remove them yourself:\n  sudo rm -f /usr/local/libexec/omarchy-safe-update-download\n  sudo rm -f /etc/sudoers.d/omarchy-safe-update-download"
       },
       {
         title: "More help",
@@ -226,6 +235,8 @@ BarWidget {
         root.fitAttempts = 0
         if (root.actionNote.indexOf("Could not resize") === 0 || root.actionNote.indexOf("Could not find the Safe Update") === 0)
           root.actionNote = ""
+        if (root.restoreHelpAnchor && !root.helpOpen)
+          root.restoreHelpAnchor = false
         if (root.settingsOpen || root.helpOpen)
           root.revealSettings()
       } else {
@@ -259,7 +270,12 @@ BarWidget {
   }
 
   onSettingsOpenChanged: root.revealSettings()
-  onHelpOpenChanged: root.revealSettings()
+  onHelpOpenChanged: {
+    if (!root.helpOpen)
+      root.restoreHelpAnchor = true
+    root.revealSettings()
+    root.fitWindow()
+  }
 
   focus: root.popupOpen
   Keys.onEscapePressed: {
@@ -298,6 +314,16 @@ BarWidget {
   }
 
   function progressInfo() {
+    if (root.checkRunning && !(root.statusData && root.statusData.progress && root.statusData.progress.activity === "checking"))
+      return {
+        activity: "checking",
+        label: "Checking…",
+        detail: "Looking for updates.",
+        progress_known: false,
+        completed: 0,
+        total: 0,
+        items: []
+      }
     if (root.statusData && root.statusData.progress)
       return root.statusData.progress
     var mode = root.statusData && root.statusData.mode ? root.statusData.mode : "notify"
@@ -331,8 +357,13 @@ BarWidget {
     var lines = []
     for (var i = 0; i < items.length; i++) {
       var item = items[i]
-      var size = item.size ? item.size : "size unknown"
-      lines.push(item.name + "  " + size + "  " + item.state)
+      if (root.progressInfo().activity === "checking") {
+        var stepState = item.state === "queued" || item.state === "downloading" ? "pending" : item.state
+        lines.push("Checking " + String(item.name).toLowerCase() + "  " + stepState)
+      } else {
+        var size = item.size ? item.size : "size unknown"
+        lines.push(item.name + "  " + size + "  " + item.state)
+      }
     }
     return lines.join("\n")
   }
@@ -564,8 +595,11 @@ BarWidget {
         if (!text.trim()) return
         try {
           root.statusData = JSON.parse(text)
+          if (!root.statusData || root.statusData.phase !== "checking")
+            root.checkRunning = false
         } catch (err) {
           root.statusData = { label: "Status unavailable", phase: "failed", color: "orange", detail: "Could not read updater status.", packages: [], categories: {}, package_count: 0 }
+          root.checkRunning = false
         }
       }
     }
@@ -773,6 +807,7 @@ BarWidget {
           label: "Check"
           onClicked: {
             root.actionNote = "Checking…"
+            root.checkRunning = true
             checkProcess.running = true
           }
         }

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
@@ -59,12 +60,42 @@ def place(keep_x: int, keep_y: int, width: int, height: int, monitor: dict) -> t
     return next_x, next_y
 
 
+def anchor_path() -> str:
+    state = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(state, "omarchy-safe-update", "help-anchor.json")
+
+
+def save_anchor(x: int, y: int) -> None:
+    path = anchor_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({"x": x, "y": y}, handle)
+
+
+def load_anchor() -> tuple[int, int] | None:
+    path = anchor_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return pixel(data["x"]), pixel(data["y"])
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def clear_anchor() -> None:
+    try:
+        os.remove(anchor_path())
+    except OSError:
+        pass
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        sys.stderr.write("Usage: fit-window.py WIDTH HEIGHT\n")
+    if len(argv) not in {3, 4}:
+        sys.stderr.write("Usage: fit-window.py WIDTH HEIGHT [help|restore]\n")
         return 2
     width = pixel(argv[1])
     height = pixel(argv[2])
+    mode = argv[3] if len(argv) == 4 else "grow"
     window_info = find_window(clients())
     if not window_info:
         sys.stderr.write("Could not find the Safe Update window to resize it.\n")
@@ -73,6 +104,26 @@ def main(argv: list[str]) -> int:
     window = "address:" + address
     keep_x = pixel(window_info["at"][0])
     keep_y = pixel(window_info["at"][1])
+    if mode == "help":
+        if load_anchor() is None:
+            save_anchor(keep_x, keep_y)
+        else:
+            saved = load_anchor()
+            if saved is not None:
+                keep_x, keep_y = saved
+    elif mode == "restore":
+        saved = load_anchor()
+        if saved is not None:
+            keep_x, keep_y = saved
+    monitors = json.loads(subprocess.check_output(["hyprctl", "monitors", "-j"]))
+    monitor = next((item for item in monitors if item.get("id") == window_info.get("monitor")), None)
+    if mode == "help" and monitor:
+        scale = float(monitor.get("scale") or 1)
+        rotated = int(monitor.get("transform") or 0) % 2 == 1
+        logical_h = pixel((monitor["width"] if rotated else monitor["height"]) / scale)
+        reserved = monitor.get("reserved") or [0, 0, 0, 0]
+        work_bottom = pixel(monitor["y"]) + logical_h - pixel(reserved[3])
+        height = min(height, max(1, work_bottom - keep_y))
     resized = dispatch(
         'hl.dsp.window.resize({ window = "%s", x = %d, y = %d })' % (window, width, height),
         ["resizewindowpixel", "exact %d %d,address:%s" % (width, height, address)],
@@ -90,7 +141,12 @@ def main(argv: list[str]) -> int:
     current_y = pixel(window_info["at"][1])
     current_w = pixel(window_info["size"][0])
     current_h = pixel(window_info["size"][1])
-    next_x, next_y = place(keep_x, keep_y, current_w, current_h, monitor)
+    if mode == "help":
+        next_x, next_y = keep_x, keep_y
+    else:
+        next_x, next_y = place(keep_x, keep_y, current_w, current_h, monitor)
+    if mode == "restore":
+        clear_anchor()
     if (next_x, next_y) != (current_x, current_y):
         moved = dispatch(
             'hl.dsp.window.move({ window = "%s", x = %d, y = %d })' % (window, next_x, next_y),
