@@ -1,13 +1,23 @@
 # Security
 
-## Reporting a vulnerability
+## Report a vulnerability
 
-Please do not open a public issue for a security problem.
+Please do not report security vulnerabilities in public issues.
 
 Use GitHub private vulnerability reporting for this repository:
-**Security → Report a vulnerability**.
+**Security → Report a vulnerability** on https://github.com/il00k/omarchy-safe-update.
 
-Include what happened, how to reproduce it, and the impact.
+Include a description of the issue, steps to reproduce, and the potential impact. Do not include passwords, tokens, or other secrets.
+
+## Dependency updates
+
+GitHub Dependabot manages dependency updates for this repository. [`.github/dependabot.yml`](.github/dependabot.yml) sets a weekly check for GitHub Actions. This project has no pip, npm, or Docker dependencies.
+
+Dependabot waits 7 days after a release before it proposes that version. The wait is `cooldown.default-days` in `.github/dependabot.yml`. The cooldown applies to version updates only. Dependabot security updates do not wait.
+
+Non-major GitHub Actions updates are grouped. Major updates stay ungrouped so a breaking change is reviewed on its own. The `github/codeql-action` steps have their own group, which includes major updates, so every step stays on one SHA.
+
+GitHub Actions stay pinned to full commit SHAs. Each pin carries a version comment on the same line. Dependabot updates the SHA and the comment together, so `zizmor` still accepts the workflow.
 
 ## Security model
 
@@ -26,4 +36,4 @@ Include what happened, how to reproduce it, and the impact.
 
 ## Branch protection
 
-Protect `main` with required pull request reviews, required CI checks (`test` and `codeql`), and no force pushes. Do not allow merging until those checks pass.
+Protect `main` with required pull request reviews, required CI checks, and no force pushes. Do not allow merging until those checks pass. Repository settings are managed separately from this file.

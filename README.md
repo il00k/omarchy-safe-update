@@ -116,6 +116,11 @@ See [SECURITY.md](SECURITY.md). Short version:
 
 Notify-only as a safe default, battery/metered/disk guards, careful systemd user units, and the optional argument-less download helper were informed by Brian Ward's [omarchy-auto-update](https://github.com/sumoward/omarchy-auto-update) (MIT, audited at `b2fbc7ba1f9a2e34f0d4d275b1ef59ed28fb5cad`). This project is an independent implementation. If any of his helper design is recognizable, his MIT copyright still applies to that idea's earlier expression; see his [LICENSE](https://github.com/sumoward/omarchy-auto-update/blob/main/LICENSE).
 
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Report vulnerabilities with GitHub private vulnerability reporting, not a public issue.
+
 ## License
+
 
 MIT. See [LICENSE](LICENSE).
