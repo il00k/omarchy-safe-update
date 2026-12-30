@@ -56,7 +56,7 @@ def place(keep_x: int, keep_y: int, width: int, height: int, monitor: dict) -> t
     next_y = keep_y
     if next_y < work_top:
         next_y = work_top
-    elif next_y >= work_bottom:
+    if next_y >= work_bottom or next_y + height > work_bottom:
         next_y = max(work_top, work_bottom - height)
     if next_x + width > work_right:
         next_x = work_right - width
@@ -67,8 +67,20 @@ def place(keep_x: int, keep_y: int, width: int, height: int, monitor: dict) -> t
 
 def cap_height(keep_y: int, height: int, monitor: dict) -> int:
     _work_left, work_top, _work_right, work_bottom = work_area(monitor)
+    work_h = max(1, work_bottom - work_top)
+    height = min(height, work_h)
     top = keep_y if keep_y >= work_top else work_top
+    if top >= work_bottom:
+        return height
     return min(height, max(1, work_bottom - top))
+
+
+def can_keep_top(keep_y: int, height: int, current_h: int, monitor: dict) -> bool:
+    _work_left, work_top, _work_right, work_bottom = work_area(monitor)
+    if keep_y < work_top or keep_y >= work_bottom:
+        return False
+    remaining = work_bottom - keep_y
+    return remaining >= min(height, current_h)
 
 
 def anchor_path() -> str:
@@ -97,20 +109,29 @@ def save_origin(x: int, y: int, session: int | None, width: int, height: int) ->
         json.dump(payload, handle)
 
 
-def load_origin(session: int | None, width: int, height: int) -> tuple[int, int] | None:
+def load_origin(session: int | None) -> tuple[int, int] | None:
     try:
         with open(origin_path(), encoding="utf-8") as handle:
             data = json.load(handle)
         if session is not None and data.get("session") != session:
-            return None
-        if pixel(data["width"]) != width or pixel(data["height"]) != height:
             return None
         return pixel(data["x"]), pixel(data["y"])
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
         return None
 
 
-def clear_origin() -> None:
+def clear_origin(session: int | None = None) -> None:
+    if session is not None:
+        if not session_matches(session):
+            return
+        try:
+            with open(origin_path(), encoding="utf-8") as handle:
+                data = json.load(handle)
+            saved = data.get("session")
+            if saved is not None and pixel(saved) != session:
+                return
+        except (OSError, TypeError, ValueError, json.JSONDecodeError):
+            return
     try:
         os.remove(origin_path())
     except OSError:
@@ -163,7 +184,8 @@ def main(argv: list[str]) -> int:
     window = "address:" + address
     keep_x = pixel(window_info["at"][0])
     keep_y = pixel(window_info["at"][1])
-    saved = load_origin(session, width, height)
+    current_h = pixel(window_info["size"][1])
+    saved = load_origin(session)
     if saved is None:
         save_origin(keep_x, keep_y, session, width, height)
     else:
@@ -171,7 +193,11 @@ def main(argv: list[str]) -> int:
     monitors = json.loads(subprocess.check_output(["hyprctl", "monitors", "-j"]))
     monitor = next((item for item in monitors if item.get("id") == window_info.get("monitor")), None)
     if monitor:
-        height = cap_height(keep_y, height, monitor)
+        if can_keep_top(keep_y, height, current_h, monitor):
+            height = cap_height(keep_y, height, monitor)
+        else:
+            _work_left, work_top, _work_right, work_bottom = work_area(monitor)
+            height = min(height, max(1, work_bottom - work_top))
         keep_x, keep_y = place(keep_x, keep_y, width, height, monitor)
     if not session_matches(session):
         return 3
@@ -183,12 +209,12 @@ def main(argv: list[str]) -> int:
         return 1
     window_info = find_window(clients())
     if not window_info:
-        clear_origin()
+        clear_origin(session)
         return 0
     monitors = json.loads(subprocess.check_output(["hyprctl", "monitors", "-j"]))
     monitor = next((item for item in monitors if item.get("id") == window_info.get("monitor")), None)
     if not monitor:
-        clear_origin()
+        clear_origin(session)
         return 0
     current_x = pixel(window_info["at"][0])
     current_y = pixel(window_info["at"][1])
@@ -204,7 +230,7 @@ def main(argv: list[str]) -> int:
         )
         if not moved:
             return 1
-    clear_origin()
+    clear_origin(session)
     return 0
 
 

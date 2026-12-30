@@ -36,3 +36,4 @@ First version of Omarchy Safe Update.
 - Help restore waits until the window has actually moved, and closing the window does not reuse the previous Help position. Checking stays visible until the check command finishes and the following status refresh returns.
 - A Help resize retry keeps the first saved top edge. Closing and reopening the window ignores a fit that belonged to the previous open.
 - Help ignores a saved position from an earlier window session. A failed fit-session write is retried and does not count as a successful resize.
+- A resize keeps the window on screen. The top edge moves only when the current position would leave the window under the bar or off screen. A retry restores the saved top-left even if the size changed, and a stale fit does not clear a newer origin.
