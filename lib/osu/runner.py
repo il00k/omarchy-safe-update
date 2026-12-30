@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import os
 import pty
+import select
 import selectors
 import shutil
 import signal
 import subprocess
 import sys
+import termios
 import time
+import tty
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
@@ -183,8 +186,42 @@ def run_passthrough(
         except OSError:
             os._exit(127)
     pending = ""
+    stdin_fd = None
+    old_term = None
+    old_handler = signal.getsignal(signal.SIGINT)
+
+    def _forward_interrupt(_signum, _frame) -> None:
+        try:
+            os.write(fd, b"\x03")
+        except OSError:
+            pass
+
+    try:
+        stdin_fd = sys.stdin.fileno()
+        if sys.stdin.isatty():
+            old_term = termios.tcgetattr(stdin_fd)
+            tty.setraw(stdin_fd)
+    except (OSError, termios.error, ValueError):
+        stdin_fd = None
+    signal.signal(signal.SIGINT, _forward_interrupt)
     try:
         while True:
+            watch = [fd]
+            if stdin_fd is not None:
+                watch.append(stdin_fd)
+            try:
+                ready, _, _ = select.select(watch, [], [])
+            except InterruptedError:
+                continue
+            if stdin_fd is not None and stdin_fd in ready:
+                try:
+                    typed = os.read(stdin_fd, 1024)
+                except OSError:
+                    typed = b""
+                if typed:
+                    os.write(fd, typed)
+            if fd not in ready:
+                continue
             try:
                 chunk = os.read(fd, 1024)
             except OSError:
@@ -194,13 +231,16 @@ def run_passthrough(
             text = chunk.decode("utf-8", "replace")
             sys.stdout.write(text)
             sys.stdout.flush()
-            pending += text
+            pending += text.replace("\r\n", "\n").replace("\r", "\n")
             while "\n" in pending:
                 line, pending = pending.split("\n", 1)
                 on_line(line + "\n")
         if pending:
             on_line(pending)
     finally:
+        signal.signal(signal.SIGINT, old_handler)
+        if old_term is not None and stdin_fd is not None:
+            termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_term)
         os.close(fd)
     _pid, status = os.waitpid(pid, 0)
     return os.waitstatus_to_exitcode(status)

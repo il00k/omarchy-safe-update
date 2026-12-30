@@ -23,6 +23,7 @@ _STEP = re.compile(
 )
 _ERROR = re.compile(r"^error:\s*(?P<detail>.+)$", re.IGNORECASE)
 _FAILED_FILE = re.compile(r"failed retrieving file '(?P<file>[^']+)'", re.IGNORECASE)
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
 def idle_progress(*, mode: str = "notify") -> dict[str, Any]:
@@ -130,6 +131,16 @@ def finish_activity(*, ok: bool, detail: str = "") -> dict[str, Any]:
 
 
 def feed_line(line: str) -> dict[str, Any] | None:
+    cleaned = _ANSI.sub("", line).replace("\r", "\n")
+    result = None
+    for part in cleaned.splitlines():
+        parsed = _feed_one(part)
+        if parsed is not None:
+            result = parsed
+    return result
+
+
+def _feed_one(line: str) -> dict[str, Any] | None:
     text = line.strip()
     if not text:
         return None
@@ -210,25 +221,17 @@ def _queued_name(raw: str) -> str:
     return text.split()[0] if text else text
 
 
-def _same_package(queued: str, live: str) -> bool:
-    if queued == live:
-        return True
-    prefix = queued + "-"
-    if not live.startswith(prefix):
-        return False
-    rest = live[len(prefix) :]
-    return bool(rest) and rest[0].isdigit()
+def _matches(queued: str, live: str) -> bool:
+    return queued == live or live.startswith(queued + "-") or queued.startswith(live + "-")
 
 
 def _item(data: dict[str, Any], name: str) -> dict[str, Any]:
     items = list(data.get("items") or [])
-    for item in items:
-        queued = str(item.get("name") or "")
-        if _same_package(queued, name):
-            if queued != name and _same_package(queued, name):
-                item["name"] = name
-            data["items"] = items
-            return item
+    matches = [item for item in items if _matches(str(item.get("name") or ""), name)]
+    if matches:
+        chosen = max(matches, key=lambda item: len(str(item.get("name") or "")))
+        data["items"] = items
+        return chosen
     item = {"name": name, "size": "", "state": "queued", "percent": None}
     items.append(item)
     data["items"] = items

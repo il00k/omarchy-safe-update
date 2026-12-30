@@ -44,11 +44,11 @@ class ProgressTests(unittest.TestCase):
                 feed_line(line)
             progress = load_progress()
             by_name = {item["name"]: item for item in progress["items"]}
-            self.assertEqual(by_name["linux-6.12.8.arch1-1-x86_64"]["size"], "142.3 MiB")
-            self.assertEqual(by_name["linux-6.12.8.arch1-1-x86_64"]["percent"], 98)
-            self.assertEqual(by_name["foo-1.2-1-any"]["state"], "done")
-            self.assertEqual(by_name["foo-1.2-1-any"]["size"], "12.0 KiB")
-            self.assertEqual(by_name["bar-1.0-1-x86_64"]["state"], "failed")
+            self.assertEqual(by_name["linux"]["size"], "142.3 MiB")
+            self.assertEqual(by_name["linux"]["percent"], 98)
+            self.assertEqual(by_name["foo"]["state"], "done")
+            self.assertEqual(by_name["foo"]["size"], "12.0 KiB")
+            self.assertEqual(by_name["bar"]["state"], "failed")
             self.assertTrue(progress["progress_known"])
 
     def test_pacman_install_fixture_uses_step_counts(self) -> None:
@@ -90,7 +90,7 @@ class ProgressTests(unittest.TestCase):
             feed_line("foo-1.2-1-any downloading...\n")
             progress = load_progress()
             self.assertEqual(len(progress["items"]), 1)
-            self.assertEqual(progress["items"][0]["name"], "foo-1.2-1-any")
+            self.assertEqual(progress["items"][0]["name"], "foo")
             self.assertEqual(progress["items"][0]["state"], "downloading")
 
     def test_prefix_does_not_steal_a_longer_package_name(self) -> None:
@@ -100,7 +100,7 @@ class ProgressTests(unittest.TestCase):
             progress = load_progress()
             by_name = {item["name"]: item for item in progress["items"]}
             self.assertEqual(by_name["python"]["state"], "queued")
-            self.assertEqual(by_name["python-requests-2.32.0-1-any"]["state"], "downloading")
+            self.assertEqual(by_name["python-requests"]["state"], "downloading")
 
     def test_missing_progress_uses_the_current_mode(self) -> None:
         with TempHome():
@@ -119,6 +119,33 @@ class ProgressTests(unittest.TestCase):
         self.assertTrue(result.timed_out)
         self.assertEqual(result.returncode, 124)
         self.assertLess(elapsed, 3)
+
+    def test_letter_version_matches_queued_package(self) -> None:
+        with TempHome():
+            start_activity("downloading", "Downloading", ["foo"])
+            feed_line("foo-r1234.abc-1-any downloading...\n")
+            progress = load_progress()
+            self.assertEqual(len(progress["items"]), 1)
+            self.assertEqual(progress["items"][0]["name"], "foo")
+            self.assertEqual(progress["items"][0]["state"], "downloading")
+
+    def test_install_step_matches_package_after_download_name(self) -> None:
+        with TempHome():
+            start_activity("installing", "Installing", ["linux"])
+            feed_line("linux-6.12.8.arch1-1-x86_64 downloading...\n")
+            feed_line("(1/1) upgrading linux\n")
+            progress = load_progress()
+            self.assertEqual(len(progress["items"]), 1)
+            self.assertEqual(progress["items"][0]["name"], "linux")
+            self.assertEqual(progress["items"][0]["state"], "installing")
+
+    def test_terminal_progress_line_is_parsed(self) -> None:
+        with TempHome():
+            start_activity("downloading", "Downloading", ["foo"])
+            feed_line("\x1b[32mfoo-1.2-1-any  12.0 KiB  1.0 MiB/s 00:00 [######################] 100%\x1b[0m\r")
+            progress = load_progress()
+            self.assertEqual(progress["items"][0]["state"], "done")
+            self.assertEqual(progress["items"][0]["size"], "12.0 KiB")
 
 
 if __name__ == "__main__":
