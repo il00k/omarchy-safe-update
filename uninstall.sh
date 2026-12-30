@@ -89,27 +89,43 @@ if [[ -f $CONF_RULE ]] && grep -q "Managed by omarchy-safe-update" "$CONF_RULE";
 elif [[ -e $CONF_RULE ]]; then
   LEFTOVER+=("$CONF_RULE")
 fi
+hypr_config_target() {
+  local path="$1"
+  local target
+  if [[ -L $path ]]; then
+    target="$(readlink -f -- "$path" || true)"
+    if [[ -n $target && -f $target && ! -L $target ]]; then
+      printf '%s\n' "$target"
+      return 0
+    fi
+    return 1
+  fi
+  if [[ -f $path ]]; then
+    printf '%s\n' "$path"
+    return 0
+  fi
+  return 1
+}
 remove_marked_block() {
   local path="$1"
   local begin="$2"
   local end="$3"
-  if [[ -f $path && ! -L $path ]] && grep -q -- "$begin" "$path"; then
-    python3 - "$path" "$begin" "$end" <<'PY'
+  local target
+  target="$(hypr_config_target "$path")" || return 0
+  if grep -q -- "$begin" "$target"; then
+    python3 - "$target" "$begin" "$end" <<'PY'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 begin, end = sys.argv[2], sys.argv[3]
 lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-kept = []
-skip = False
-for line in lines:
-    if line.strip() == begin:
-        skip = True
-        continue
-    if skip and line.strip() == end:
-        skip = False
-        continue
-    if not skip:
-        kept.append(line)
+starts = [i for i, line in enumerate(lines) if line.strip() == begin]
+if not starts:
+    raise SystemExit(0)
+start = starts[0]
+end_at = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == end), None)
+if end_at is None:
+    raise SystemExit(0)
+kept = lines[:start] + lines[end_at + 1 :]
 path.write_text("".join(kept), encoding="utf-8")
 PY
   fi

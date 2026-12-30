@@ -76,6 +76,91 @@ class InstallTests(unittest.TestCase):
             self.assertFalse((home / ".config" / "hypr" / "omarchy-safe-update.lua").exists())
             self.assertNotIn("omarchy-safe-update", (home / ".config" / "hypr" / "hyprland.lua").read_text(encoding="utf-8"))
 
+    def test_window_rule_follows_symlinked_hyprland_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            hypr = home / ".config" / "hypr"
+            hypr.mkdir(parents=True)
+            real = home / "dotfiles" / "hyprland.lua"
+            real.parent.mkdir()
+            real.write_text('require("hypr.bindings")\n', encoding="utf-8")
+            (hypr / "hyprland.lua").symlink_to(real)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                    "XDG_CACHE_HOME": str(home / ".cache"),
+                    "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "OSU_SKIP_SYSTEMCTL": "1",
+                }
+            )
+            install = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
+            self.assertTrue((hypr / "hyprland.lua").is_symlink())
+            self.assertIn('require("hypr.omarchy-safe-update")', real.read_text(encoding="utf-8"))
+            uninstall = subprocess.run(["bash", str(ROOT / "uninstall.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(uninstall.returncode, 0, uninstall.stderr + uninstall.stdout)
+            self.assertTrue((hypr / "hyprland.lua").is_symlink())
+            leftover = real.read_text(encoding="utf-8")
+            self.assertIn('require("hypr.bindings")', leftover)
+            self.assertNotIn("omarchy-safe-update", leftover)
+
+    def test_install_refuses_unowned_window_rule_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            hypr = home / ".config" / "hypr"
+            hypr.mkdir(parents=True)
+            foreign = hypr / "omarchy-safe-update.conf"
+            foreign.write_text("keep me\n", encoding="utf-8")
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                    "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "OSU_SKIP_SYSTEMCTL": "1",
+                }
+            )
+            install = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertNotEqual(install.returncode, 0)
+            self.assertEqual(foreign.read_text(encoding="utf-8"), "keep me\n")
+            foreign.unlink()
+            target = home / "foreign.lua"
+            target.write_text("keep link\n", encoding="utf-8")
+            link = hypr / "omarchy-safe-update.lua"
+            link.symlink_to(target)
+            install = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertNotEqual(install.returncode, 0)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep link\n")
+
+    def test_uninstall_keeps_hyprland_config_when_end_marker_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            hypr = home / ".config" / "hypr"
+            hypr.mkdir(parents=True)
+            main = hypr / "hyprland.lua"
+            main.write_text(
+                'require("hypr.bindings")\n-- BEGIN omarchy-safe-update\nrequire("hypr.omarchy-safe-update")\nrequire("hypr.looknfeel")\n',
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                    "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "OSU_SKIP_SYSTEMCTL": "1",
+                }
+            )
+            uninstall = subprocess.run(["bash", str(ROOT / "uninstall.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(uninstall.returncode, 0, uninstall.stderr + uninstall.stdout)
+            self.assertIn('require("hypr.looknfeel")', main.read_text(encoding="utf-8"))
+
     def test_first_install_rescans_then_enables_widget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"

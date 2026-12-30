@@ -167,6 +167,37 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 fi
 
+refuse_unowned_rule() {
+  local path="$1"
+  if [[ -L $path ]]; then
+    echo "Refusing to replace symlink $path because this installer does not own it." >&2
+    return 1
+  fi
+  if [[ -e $path ]] && ! grep -q "Managed by omarchy-safe-update" "$path"; then
+    echo "Refusing to overwrite $path because this installer does not own it." >&2
+    return 1
+  fi
+}
+
+hypr_config_target() {
+  local path="$1"
+  local target
+  if [[ -L $path ]]; then
+    target="$(readlink -f -- "$path" || true)"
+    if [[ -z $target || ! -f $target || -L $target ]]; then
+      echo "Could not follow $path to a regular Hyprland config file." >&2
+      return 1
+    fi
+    printf '%s\n' "$target"
+    return 0
+  fi
+  if [[ -f $path ]]; then
+    printf '%s\n' "$path"
+    return 0
+  fi
+  return 1
+}
+
 install_window_rule() {
   local hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
   local lua_rule="$hypr_dir/omarchy-safe-update.lua"
@@ -175,35 +206,31 @@ install_window_rule() {
   local conf_main="$hypr_dir/hyprland.conf"
   local marker_begin="-- BEGIN omarchy-safe-update"
   local marker_end="-- END omarchy-safe-update"
+  local lua_target=""
+  local conf_target=""
   mkdir -p -- "$hypr_dir"
-  if [[ -f $lua_rule && ! -L $lua_rule ]] && ! grep -q "Managed by omarchy-safe-update" "$lua_rule"; then
-    echo "Refusing to overwrite $lua_rule because this installer does not own it." >&2
-    return 1
-  fi
-  if [[ -L $lua_rule ]]; then
-    rm -f -- "$lua_rule"
-  fi
+  refuse_unowned_rule "$lua_rule" || return 1
+  refuse_unowned_rule "$conf_rule" || return 1
   cat >"$lua_rule" <<'EOF'
 -- Managed by omarchy-safe-update. Do not edit; reinstall to restore.
 -- Float and center the Safe Update status window.
 o.window({ class = "^org.quickshell$", title = "^Omarchy Safe Update$" }, { float = true, center = true, size = { 560, 520 } })
 EOF
-  if [[ -L $conf_rule ]]; then
-    rm -f -- "$conf_rule"
-  fi
   cat >"$conf_rule" <<'EOF'
 # Managed by omarchy-safe-update. Do not edit; reinstall to restore.
 windowrulev2 = float, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
 windowrulev2 = center, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
 windowrulev2 = size 560 520, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
 EOF
-  if [[ -f $lua_main && ! -L $lua_main ]]; then
-    if ! grep -q 'require("hypr.omarchy-safe-update")' "$lua_main"; then
-      printf '\n%s\nrequire("hypr.omarchy-safe-update")\n%s\n' "$marker_begin" "$marker_end" >>"$lua_main"
+  if [[ -e $lua_main || -L $lua_main ]]; then
+    lua_target="$(hypr_config_target "$lua_main")" || return 1
+    if ! grep -q 'require("hypr.omarchy-safe-update")' "$lua_target"; then
+      printf '\n%s\nrequire("hypr.omarchy-safe-update")\n%s\n' "$marker_begin" "$marker_end" >>"$lua_target"
     fi
-  elif [[ -f $conf_main && ! -L $conf_main && ! -f $lua_main ]]; then
-    if ! grep -q 'omarchy-safe-update.conf' "$conf_main"; then
-      printf '\n# BEGIN omarchy-safe-update\nsource = %s\n# END omarchy-safe-update\n' "$conf_rule" >>"$conf_main"
+  elif [[ -e $conf_main || -L $conf_main ]]; then
+    conf_target="$(hypr_config_target "$conf_main")" || return 1
+    if ! grep -q 'omarchy-safe-update.conf' "$conf_target"; then
+      printf '\n# BEGIN omarchy-safe-update\nsource = %s\n# END omarchy-safe-update\n' "$conf_rule" >>"$conf_target"
     fi
   fi
   if command -v hyprctl >/dev/null 2>&1; then
