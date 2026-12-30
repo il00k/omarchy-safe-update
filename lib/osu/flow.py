@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Any, Callable
 
 from osu import backup, check, conditions, download, health, notify, omakeel, snapshot
-from osu.paths import ensure_private_dir, state_dir
+from osu.paths import cancel_flag, ensure_private_dir, state_dir
 from osu.risk import classify
 from osu.runner import Result, run, run_passthrough, which
 from osu.state import (
@@ -85,28 +85,24 @@ def tick(
 def check_now(cfg: dict[str, Any], *, dry_run: bool = False, runner: Runner = run) -> dict[str, Any]:
     with exclusive_lock():
         state = load_state()
+        if _paused(state):
+            return _set(
+                state,
+                phase="paused",
+                color="gray",
+                label="Paused",
+                detail="Updates are paused.",
+            )
+        state["approved_at"] = ""
         return _check_and_download(cfg, state, dry_run=dry_run, runner=runner)
 
 
 def _guard_reasons(cfg: dict[str, Any], runner: Runner) -> list[str]:
-    reasons = []
-    wait = cfg["wait"]
-    if wait.get("on_battery"):
-        power = conditions.battery_state()
-        if power == "unknown":
-            reasons.append("battery status could not be determined")
-        elif power == "battery":
-            reasons.append("the computer is on battery")
-    if wait.get("metered"):
-        metered = conditions.metered_state(runner)
-        if metered == "unknown":
-            reasons.append("metered-network status could not be determined")
-        elif metered == "yes":
-            reasons.append("the network is metered")
-    min_free = float(cfg["disk"]["min_free_gb"])
-    disk_path = os.environ.get("OSU_DISK_PATH", "/")
-    if conditions.disk_free_gb(disk_path) < min_free:
-        reasons.append(f"disk space is under {int(min_free)} GB")
+    reasons = conditions.evaluate_wait(
+        cfg,
+        runner=runner,
+        disk_path=os.environ.get("OSU_DISK_PATH", "/"),
+    )
     return reasons
 
 
@@ -126,7 +122,11 @@ def _check_and_download(
     if report.get("firmware_held"):
         held_notes.append(f"{len(report['firmware_held'])} firmware update(s) available (notify only)")
     if report.get("plugins_held"):
-        held_notes.append("plugin updates are notify only")
+        held_notes.append(f"{len(report['plugins_held'])} plugin update(s) available (notify only)")
+    if report.get("themes_held"):
+        held_notes.append(f"{len(report['themes_held'])} theme update(s) available (notify only)")
+    seen_news = set(state.get("seen_news") or [])
+    new_news = [title for title in (report.get("news") or []) if title not in seen_news]
     extra_bits = []
     if cfg["categories"].get("aur") and report.get("aur"):
         extra_bits.append(f"{len(report['aur'])} AUR")
@@ -137,9 +137,10 @@ def _check_and_download(
     state["pending_count"] = count
     state["categories"] = {
         key: report.get(key) or report.get(f"{key}_held") or []
-        for key in ("system", "aur", "mise", "flatpak", "snap", "firmware", "plugins", "cleanup")
+        for key in ("system", "aur", "mise", "flatpak", "snap", "firmware", "plugins", "themes", "cleanup")
     }
-    state["news"] = report.get("news") or []
+    state["news"] = new_news
+    state["seen_news"] = list(seen_news.union(report.get("news") or []))
     state["last_check"] = iso()
     state["checked"] = True
     state["risk"] = risk
@@ -193,11 +194,11 @@ def _check_and_download(
     if download_note:
         detail_parts.append(download_note)
     if state["news"]:
-        detail_parts.append("Arch news is available; read it before updating.")
+        detail_parts.append("New Arch news is available; read it before updating.")
     if cfg.get("mode") == "notify":
         detail_parts.append("Notify-only is on. Approve when you want Omarchy to install.")
     label = "Updates ready" if count else "Notices"
-    color = "orange" if risk in {"medium", "high"} or blocked or state["news"] or retry_needed else "blue"
+    color = "orange" if risk in {"medium", "high"} or blocked or retry_needed else "blue"
     if count == 0:
         color = "gray"
         label = "No system updates"
@@ -212,6 +213,7 @@ def _check_and_download(
         cancel_requested=False,
         retry_needed=retry_needed,
         pending_count=count,
+        approved_at="",
     )
 
 
@@ -351,6 +353,17 @@ def _install(
     dry_run: bool,
     runner: Runner,
 ) -> dict[str, Any]:
+    if _cancel_requested():
+        return _cancelled_before_install(state)
+
+    _set(
+        state,
+        phase="preparing",
+        color="orange",
+        label="Preparing",
+        detail="Preparing the update. You can still cancel.",
+    )
+
     if cfg["backup"]["require_snapshot"]:
         ok, detail = snapshot.snapshot_support(runner)
         if not ok:
@@ -369,6 +382,9 @@ def _install(
         detail = f"Could not back up ~/.config: {exc}"
         notify.send(cfg, "Update stopped", detail, event="backup_failed", runner=runner)
         return _set(state, phase="failed", color="orange", label="Stopped", detail=detail)
+
+    if _cancel_requested():
+        return _cancelled_before_install(state)
 
     keel = omakeel.pre_update_check(cfg, runner)
     state["omakeel"] = keel
@@ -400,6 +416,9 @@ def _install(
         detail = "omarchy update was not found."
         return _set(state, phase="failed", color="orange", label="Failed", detail=detail)
 
+    if _cancel_requested():
+        return _cancelled_before_install(state)
+
     if dry_run:
         print("dry-run: would run:", " ".join(argv))
         code = 0
@@ -407,6 +426,8 @@ def _install(
         print("Starting Omarchy's update. Type your password if asked. This updater never stores it.")
         # No timeout: never kill an update that has already started.
         code = run_passthrough(argv)
+        if code == 0 and not os.environ.get("OSU_OMARCHY_UPDATE"):
+            _run_separate_category_updates(cfg, dry_run=False)
 
     if code != 0:
         detail = f"omarchy update exited with status {code}."
@@ -448,36 +469,88 @@ def _install(
     )
 
 
+def _cancel_requested() -> bool:
+    flag = cancel_flag()
+    if flag.is_file():
+        return True
+    state = load_state()
+    return bool(state.get("cancel_requested"))
+
+
+def _cancelled_before_install(state: dict[str, Any]) -> dict[str, Any]:
+    try:
+        cancel_flag().unlink(missing_ok=True)
+    except OSError:
+        pass
+    return _set(
+        state,
+        phase="ready" if state.get("pending_count") else "idle",
+        color="blue" if state.get("pending_count") else "gray",
+        label="Updates ready" if state.get("pending_count") else "No updates",
+        detail="Cancelled. Nothing was installed.",
+        waiting_for=[],
+        approved_at="",
+        cancel_requested=False,
+        retry_needed=False,
+    )
+
+
+def _run_separate_category_updates(cfg: dict[str, Any], *, dry_run: bool) -> None:
+    cats = cfg["categories"]
+    commands: list[list[str]] = []
+    if cats.get("flatpak") and which("flatpak"):
+        commands.append(["flatpak", "update", "-y"])
+    if cats.get("snap") and which("snap"):
+        commands.append(["snap", "refresh"])
+    if cats.get("plugins") and which("omarchy"):
+        commands.append(["omarchy", "plugin", "update"])
+    if cats.get("themes") and which("omarchy"):
+        commands.append(["omarchy", "theme", "update"])
+    if cats.get("firmware"):
+        print("Firmware updates stay a separate Omarchy step. Run: omarchy update firmware")
+    for argv in commands:
+        if dry_run:
+            print("dry-run: would run:", " ".join(argv))
+            continue
+        print("Updating", argv[0], "...")
+        run_passthrough(argv)
+
+
 def cancel() -> dict[str, Any]:
-    with exclusive_lock():
-        state = load_state()
-        if state.get("phase") == "installing":
-            print("Omarchy's update has already started and cannot be cancelled from here.")
+    ensure_private_dir(state_dir())
+    cancel_flag().write_text("1\n", encoding="utf-8")
+    try:
+        with exclusive_lock(timeout=2):
+            state = load_state()
+            if state.get("phase") == "installing":
+                try:
+                    cancel_flag().unlink(missing_ok=True)
+                except OSError:
+                    pass
+                print("Omarchy's update has already started and cannot be cancelled from here.")
+                return state
+            if state.get("phase") in {"waiting", "ready", "preparing"}:
+                return _cancelled_before_install(state)
+            print("Cancel requested. The update will stop if it has not started yet.")
             return state
-        if state.get("phase") in {"waiting", "ready"}:
-            return _set(
-                state,
-                phase="ready" if state.get("pending_count") else "idle",
-                color="blue" if state.get("pending_count") else "gray",
-                label="Updates ready" if state.get("pending_count") else "No updates",
-                detail="Cancelled. Nothing was installed.",
-                waiting_for=[],
-                approved_at="",
-                cancel_requested=False,
-                retry_needed=False,
-            )
-        print("Nothing to cancel.")
-        return state
+    except TimeoutError:
+        print("Cancel requested. The update will stop if it has not started yet.")
+        return load_state()
 
 
 def pause(until: str = "") -> dict[str, Any]:
     with exclusive_lock():
         state = load_state()
         stamp = ""
-        if until in {"1d", "day"}:
+        if until in {"", "until-resumed"}:
+            stamp = ""
+        elif until in {"1d", "day"}:
             stamp = iso(utcnow() + timedelta(days=1))
         elif until in {"1w", "week"}:
             stamp = iso(utcnow() + timedelta(days=7))
+        else:
+            print("Pause accepts 1d, 1w, or no duration. Updates were not paused.")
+            return state
         return _set(
             state,
             phase="paused",
@@ -485,6 +558,7 @@ def pause(until: str = "") -> dict[str, Any]:
             label="Paused",
             detail="Updates are paused." + (f" Until {stamp}." if stamp else ""),
             paused_until=stamp,
+            approved_at="",
         )
 
 
@@ -504,6 +578,7 @@ def resume() -> dict[str, Any]:
             label=label,
             detail=detail,
             paused_until="",
+            approved_at="",
         )
 
 

@@ -69,6 +69,7 @@ def default_state() -> dict[str, Any]:
         "health": [],
         "omakeel": {},
         "news": [],
+        "seen_news": [],
         "cancel_requested": False,
         "updated_at": iso(),
     }

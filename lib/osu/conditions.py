@@ -94,15 +94,21 @@ def metered_state(runner: Runner = run) -> str:
     result = runner(argv, timeout=8)
     if not result.ok:
         return "unknown"
-    saw_value = False
+    saw_no = False
+    saw_unknown = False
     for line in result.stdout.splitlines():
         value = line.split(":", 1)[-1].strip().lower()
         if not value:
             continue
-        saw_value = True
         if value in {"yes", "guess-yes"} or value.startswith("yes"):
             return "yes"
-    return "no" if saw_value else "unknown"
+        if value in {"no", "guess-no"}:
+            saw_no = True
+        else:
+            saw_unknown = True
+    if saw_unknown:
+        return "unknown"
+    return "no" if saw_no else "unknown"
 
 
 def metered_network(runner: Runner = run) -> bool:

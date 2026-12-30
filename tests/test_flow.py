@@ -13,7 +13,10 @@ sys.path.insert(0, str(ROOT / "tests"))
 from helpers import TempHome
 from osu.cli import main
 from osu.config import load
-from osu.flow import approve, cancel, check_now, tick
+from osu.backup import create_backup, restore_config
+from osu.check import check_mise
+from osu.flow import approve, cancel, check_now, pause, tick
+from osu.paths import xdg_config_home
 from osu.runner import Result
 from osu.state import load_state
 
@@ -129,6 +132,36 @@ class FlowTests(unittest.TestCase):
                 self.assertEqual(main(["helper", "status"]), 0)
             self.assertIn("installed", buf.getvalue())
             self.assertNotIn(str(helper), buf.getvalue())
+
+    def test_mise_up_to_date_is_not_a_pending_update(self) -> None:
+        with TempHome() as env:
+            script = env.root / "mise"
+            script.write_text("#!/bin/sh\necho 'All tools are up to date'\n", encoding="utf-8")
+            script.chmod(0o755)
+            os.environ["OSU_MISE_CHECK"] = str(script)
+            self.assertEqual(check_mise(), [])
+
+    def test_restore_writes_dot_config(self) -> None:
+        with TempHome() as env:
+            config = xdg_config_home()
+            config.mkdir(parents=True, exist_ok=True)
+            (config / "marker.txt").write_text("before\n", encoding="utf-8")
+            create_backup()
+            (config / "marker.txt").write_text("after\n", encoding="utf-8")
+            restore_config(sorted((env.home / ".local/state/omarchy-safe-update/backups").glob("*.tar.gz"))[-1])
+            self.assertEqual((config / "marker.txt").read_text(encoding="utf-8"), "before\n")
+            self.assertFalse((env.home / "config").exists())
+
+    def test_manual_check_keeps_pause(self) -> None:
+        with TempHome():
+            pause("")
+            state = check_now(load(), dry_run=True)
+            self.assertEqual(state["phase"], "paused")
+
+    def test_unknown_pause_is_rejected(self) -> None:
+        with TempHome():
+            state = pause("2d")
+            self.assertNotEqual(state.get("phase"), "paused")
 
     def test_cli_dry_run_and_status(self) -> None:
         with TempHome() as env:

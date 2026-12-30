@@ -50,6 +50,15 @@ class GuardTests(unittest.TestCase):
             reasons = evaluate_wait(load())
             self.assertTrue(any("battery status" in item for item in reasons))
 
+    def test_nmcli_unknown_is_not_treated_as_unmetered(self) -> None:
+        with TempHome() as env:
+            os.environ.pop("OSU_METERED", None)
+            script = env.root / "nmcli"
+            script.write_text("#!/bin/sh\necho 'GENERAL.METERED: unknown'\n", encoding="utf-8")
+            script.chmod(0o755)
+            os.environ["OSU_NMCLI"] = str(script)
+            self.assertEqual(metered_state(), "unknown")
+
     def test_unknown_metered_waits(self) -> None:
         with TempHome():
             os.environ["OSU_METERED"] = "maybe"

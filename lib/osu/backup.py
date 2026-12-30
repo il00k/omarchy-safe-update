@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tarfile
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from osu.paths import backup_dir, ensure_private_dir, home, xdg_config_home
+from osu.paths import backup_dir, ensure_private_dir, xdg_config_home
 
 
 def _safe_members(tar: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
@@ -33,7 +35,6 @@ def create_backup() -> tuple[str, Path]:
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(config_root, arcname="config", recursive=True)
     os.chmod(archive, 0o600)
-    # Confirm the archive is readable.
     with tarfile.open(archive, "r:gz") as tar:
         names = tar.getnames()
     if "config" not in names and not any(name.startswith("config/") for name in names):
@@ -63,9 +64,23 @@ def latest_backup() -> Path | None:
 
 
 def restore_config(archive: Path, destination: Path | None = None) -> None:
-    dest_root = destination or home()
+    dest_root = destination or xdg_config_home()
     if archive.is_symlink() or not archive.is_file():
         raise OSError("backup archive is missing")
-    with tarfile.open(archive, "r:gz") as tar:
-        members = _safe_members(tar, dest_root)
-        tar.extractall(dest_root, members=members)
+    dest_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="osu-restore-") as tmp:
+        tmp_path = Path(tmp)
+        with tarfile.open(archive, "r:gz") as tar:
+            members = _safe_members(tar, tmp_path)
+            tar.extractall(tmp_path, members=members)
+        source = tmp_path / "config"
+        if not source.is_dir():
+            raise OSError("backup archive did not contain the config folder")
+        for item in source.iterdir():
+            target = dest_root / item.name
+            if item.is_dir():
+                if target.exists():
+                    shutil.rmtree(target)
+                shutil.copytree(item, target, symlinks=False)
+            else:
+                shutil.copy2(item, target)

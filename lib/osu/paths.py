@@ -71,6 +71,10 @@ def lock_file() -> Path:
     return state_dir() / "lock"
 
 
+def cancel_flag() -> Path:
+    return state_dir() / "cancel.flag"
+
+
 def pkg_cache_dir() -> Path:
     return cache_dir() / "pkg"
 

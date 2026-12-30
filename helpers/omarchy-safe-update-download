@@ -24,8 +24,10 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 dbdir=$(mktemp -d /run/omarchy-safe-update-db.XXXXXX)
+conf=$(mktemp /run/omarchy-safe-update-pacman.XXXXXX)
 cleanup() {
     rm -rf "$dbdir"
+    rm -f "$conf"
 }
 trap cleanup EXIT INT TERM HUP
 
@@ -37,6 +39,17 @@ else
     mkdir -m 0700 "$dbdir/sync"
 fi
 
+# Omarchy sets DownloadUser = alpm. That user cannot read a root-only scratch
+# database, so this helper uses a temporary config with DownloadUser removed.
+# The real /var/lib/pacman/sync database is still left untouched.
+if [ -f /etc/pacman.conf ]; then
+    sed '/^[[:space:]]*DownloadUser/d' /etc/pacman.conf >"$conf"
+else
+    echo "omarchy-safe-update-download: /etc/pacman.conf is missing" >&2
+    exit 1
+fi
+chmod 0600 "$conf"
+
 # -Syuw refreshes the scratch database and downloads packages.
 # It does not install packages and does not write /var/lib/pacman/sync.
-/usr/bin/pacman -Syuw --noconfirm --dbpath "$dbdir" --logfile /dev/null
+/usr/bin/pacman -Syuw --noconfirm --config "$conf" --dbpath "$dbdir" --logfile /dev/null

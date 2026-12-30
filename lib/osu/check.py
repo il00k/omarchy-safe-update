@@ -66,9 +66,15 @@ def check_mise(runner: Runner = run) -> list[str]:
     else:
         return []
     result = runner(argv, timeout=60)
-    if not result.ok:
+    if not result.ok and not result.stdout.strip():
         return []
-    return _lines(result.stdout)
+    pending = []
+    for line in _lines(result.stdout):
+        lower = line.lower()
+        if "up to date" in lower or lower.startswith("tool ") or lower.startswith("name "):
+            continue
+        pending.append(line)
+    return pending
 
 
 def check_flatpak(runner: Runner = run) -> list[str]:
@@ -128,14 +134,43 @@ def check_firmware(runner: Runner = run) -> list[str]:
     return found
 
 
-def check_plugins() -> list[str]:
+def check_plugins(runner: Runner = run) -> list[str]:
     plugins = home() / ".config" / "omarchy" / "plugins"
     if not plugins.is_dir():
         return []
     found = []
     for entry in sorted(plugins.iterdir()):
-        if entry.is_dir() and (entry / ".git").exists():
+        if not entry.is_dir() or not (entry / ".git").exists():
+            continue
+        fetch = runner(["git", "-C", str(entry), "fetch", "--quiet", "origin"], timeout=30)
+        if not fetch.ok:
+            continue
+        current = runner(["git", "-C", str(entry), "rev-parse", "HEAD"], timeout=10)
+        incoming = runner(["git", "-C", str(entry), "rev-parse", "@{upstream}"], timeout=10)
+        if current.ok and incoming.ok and current.stdout.strip() != incoming.stdout.strip():
             found.append(entry.name)
+    return found
+
+
+def check_themes(runner: Runner = run) -> list[str]:
+    roots = [
+        home() / ".config" / "omarchy" / "themes",
+        home() / ".local" / "share" / "omarchy" / "themes",
+    ]
+    found = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir()):
+            if not entry.is_dir() or not (entry / ".git").exists():
+                continue
+            fetch = runner(["git", "-C", str(entry), "fetch", "--quiet", "origin"], timeout=30)
+            if not fetch.ok:
+                continue
+            current = runner(["git", "-C", str(entry), "rev-parse", "HEAD"], timeout=10)
+            incoming = runner(["git", "-C", str(entry), "rev-parse", "@{upstream}"], timeout=10)
+            if current.ok and incoming.ok and current.stdout.strip() != incoming.stdout.strip():
+                found.append(entry.name)
     return found
 
 
@@ -190,6 +225,7 @@ def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
         "snap": [],
         "firmware": [],
         "plugins": [],
+        "themes": [],
         "cleanup": [],
         "errors": [],
         "news": [],
@@ -224,11 +260,16 @@ def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
         report["firmware"] = firmware
     else:
         report["firmware_held"] = firmware
-    plugins = check_plugins()
+    plugins = check_plugins(runner)
     if cats.get("plugins"):
         report["plugins"] = plugins
     else:
         report["plugins_held"] = plugins
+    themes = check_themes(runner)
+    if cats.get("themes"):
+        report["themes"] = themes
+    else:
+        report["themes_held"] = themes
     orphans = check_orphans(runner)
     if cats.get("cleanup"):
         report["cleanup"] = orphans
@@ -261,7 +302,7 @@ def pending_count(cfg: dict[str, Any], report: dict[str, Any]) -> int:
     """Count every enabled category, not just repo packages."""
     total = len(report.get("system") or [])
     cats = cfg["categories"]
-    for key in ("aur", "mise", "flatpak", "snap"):
+    for key in ("aur", "mise", "flatpak", "snap", "firmware", "plugins", "themes"):
         if cats.get(key):
             total += len(report.get(key) or [])
     return total
