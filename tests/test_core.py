@@ -315,6 +315,82 @@ class TimerTests(unittest.TestCase):
             self.assertEqual(restored["color"], "orange")
             self.assertEqual(restored["phase"], "ready")
 
+    def test_second_pause_keeps_the_original_status(self) -> None:
+        from osu.flow import clear_expired_pause, pause
+        from osu.state import load_state, save_state
+
+        with TempHome():
+            state = load_state()
+            state.update(
+                {
+                    "phase": "failed",
+                    "label": "Needs attention",
+                    "color": "orange",
+                    "detail": "Health checks failed. Rollback is available.",
+                    "checked": True,
+                    "last_result": "health_failed",
+                }
+            )
+            save_state(state)
+            pause("1d")
+            pause("1w")
+            paused = load_state()
+            paused["paused_until"] = "2000-01-01T00:00:00+00:00"
+            save_state(paused)
+            restored = clear_expired_pause(load_state())
+            self.assertEqual(restored["phase"], "failed")
+            self.assertIn("Rollback", restored["detail"])
+
+    def test_expired_pause_does_not_restore_a_cleared_approval(self) -> None:
+        from osu.flow import clear_expired_pause, pause
+        from osu.state import load_state, save_state
+
+        with TempHome():
+            state = load_state()
+            state.update(
+                {
+                    "phase": "waiting",
+                    "label": "Waiting",
+                    "color": "orange",
+                    "detail": "Waiting: on battery",
+                    "checked": True,
+                    "pending_count": 2,
+                    "approved_at": "2026-12-30T12:00:00+00:00",
+                }
+            )
+            save_state(state)
+            pause("1d")
+            paused = load_state()
+            self.assertEqual(paused.get("approved_at"), "")
+            paused["paused_until"] = "2000-01-01T00:00:00+00:00"
+            save_state(paused)
+            restored = clear_expired_pause(load_state())
+            self.assertEqual(restored["phase"], "ready")
+            self.assertNotEqual(restored["label"], "Waiting")
+
+    def test_failed_timer_apply_keeps_timers_disabled(self) -> None:
+        from osu.paths import timers_disabled_flag
+        from osu.timer import apply_schedule, disable_timers
+
+        def runner(argv, timeout=20):
+            from osu.runner import Result
+
+            if "enable" in argv:
+                return Result(list(argv), 1, "", "enable failed")
+            return Result(list(argv), 0, "", "")
+
+        with TempHome():
+            previous = os.environ.pop("OSU_SKIP_SYSTEMCTL", None)
+            try:
+                disable_timers(runner)
+                ok, detail = apply_schedule(load(), runner=runner)
+                self.assertFalse(ok)
+                self.assertIn("enable failed", detail)
+                self.assertTrue(timers_disabled_flag().is_file())
+            finally:
+                if previous is not None:
+                    os.environ["OSU_SKIP_SYSTEMCTL"] = previous
+
     def test_disabled_timers_stay_disabled_when_a_retry_is_needed(self) -> None:
         from osu.timer import disable_timers, sync_retry_timer
 

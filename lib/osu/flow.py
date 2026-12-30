@@ -50,10 +50,20 @@ def clear_expired_pause(state: dict[str, Any]) -> dict[str, Any]:
         state["paused_until"] = ""
         saved = state.pop("paused_from", None)
         if isinstance(saved, dict) and saved.get("phase") in {"ready", "waiting", "failed", "idle"}:
-            state["phase"] = saved["phase"]
-            state["label"] = saved.get("label") or state.get("label")
-            state["color"] = saved.get("color") or "gray"
-            state["detail"] = saved.get("detail") or "The pause ended."
+            restored_phase = saved["phase"]
+            if restored_phase == "waiting" and not state.get("approved_at"):
+                restored_phase = "ready" if int(state.get("pending_count") or 0) > 0 else "idle"
+                state["phase"] = restored_phase
+                state["label"] = "Updates ready" if restored_phase == "ready" else "No updates"
+                state["color"] = "orange" if state.get("risk") in {"medium", "high"} else (
+                    "blue" if restored_phase == "ready" else "gray"
+                )
+                state["detail"] = "The pause ended. Approve again when you want Omarchy to install."
+            else:
+                state["phase"] = restored_phase
+                state["label"] = saved.get("label") or state.get("label")
+                state["color"] = saved.get("color") or "gray"
+                state["detail"] = saved.get("detail") or "The pause ended."
             if saved.get("last_result"):
                 state["last_result"] = saved["last_result"]
         elif state.get("retry_needed"):
@@ -653,13 +663,16 @@ def pause(until: str = "") -> dict[str, Any]:
             state["pause_ok"] = False
             return state
         state["pause_ok"] = True
-        paused_from = {
-            "phase": state.get("phase"),
-            "label": state.get("label"),
-            "color": state.get("color"),
-            "detail": state.get("detail"),
-            "last_result": state.get("last_result"),
-        }
+        if state.get("phase") == "paused" and isinstance(state.get("paused_from"), dict):
+            paused_from = state["paused_from"]
+        else:
+            paused_from = {
+                "phase": state.get("phase"),
+                "label": state.get("label"),
+                "color": state.get("color"),
+                "detail": state.get("detail"),
+                "last_result": state.get("last_result"),
+            }
         return _set(
             state,
             phase="paused",

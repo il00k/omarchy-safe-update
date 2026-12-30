@@ -154,15 +154,20 @@ def apply_schedule(cfg: dict[str, Any], *, enable: bool = True, runner: Runner =
         try:
             with exclusive_lock():
                 state = clear_expired_pause(load_state())
-                state["timers_enabled"] = True
-                save_state(state)
-                timers_disabled_flag().unlink(missing_ok=True)
                 retry_needed = bool(state.get("retry_needed")) and not pause_is_active(state)
         except TimeoutError:
             return False, "another omarchy-safe-update run is in progress"
         enabled = systemctl(["enable", "--now", TIMER], runner)
         if not enabled.ok:
             return False, enabled.stderr.strip() or f"could not enable {TIMER}"
+        try:
+            with exclusive_lock():
+                state = load_state()
+                state["timers_enabled"] = True
+                save_state(state)
+                timers_disabled_flag().unlink(missing_ok=True)
+        except TimeoutError:
+            return False, "another omarchy-safe-update run is in progress"
         sync_retry_timer(retry_needed, runner)
     return True, "timer units updated from config"
 
