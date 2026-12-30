@@ -287,7 +287,13 @@ BarWidget {
     }
   }
 
+  property bool refreshPending: false
+
   function refresh() {
+    if (statusProcess.running) {
+      root.refreshPending = true
+      return
+    }
     statusProcess.running = true
   }
 
@@ -562,6 +568,12 @@ BarWidget {
           root.statusData = { label: "Status unavailable", phase: "failed", color: "orange", detail: "Could not read updater status.", packages: [], categories: {}, package_count: 0 }
         }
       }
+    }
+    onRunningChanged: {
+      if (statusProcess.running || !root.refreshPending)
+        return
+      root.refreshPending = false
+      Qt.callLater(root.refresh)
     }
   }
 

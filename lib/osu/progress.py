@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
@@ -41,24 +42,28 @@ def idle_progress(*, mode: str = "notify") -> dict[str, Any]:
     }
 
 
-def load_progress() -> dict[str, Any]:
+def load_progress(mode: str | None = None) -> dict[str, Any]:
     path = progress_file()
     if not path.is_file():
-        return idle_progress()
+        return idle_progress(mode=mode or "notify")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return idle_progress()
+        return idle_progress(mode=mode or "notify")
     if not isinstance(data, dict):
-        return idle_progress()
+        return idle_progress(mode=mode or "notify")
+    if mode and data.get("activity") in {"idle", "not_downloading"}:
+        return idle_progress(mode=mode)
     return data
 
 
 def save_progress(data: dict[str, Any]) -> dict[str, Any]:
     ensure_private_dir(state_dir())
     path = progress_file()
-    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    path.chmod(0o600)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.chmod(0o600)
+    os.replace(tmp, path)
     return data
 
 
@@ -69,7 +74,7 @@ def set_idle(mode: str = "notify") -> dict[str, Any]:
 def start_activity(activity: str, label: str, names: list[str] | None = None) -> dict[str, Any]:
     items = []
     for name in names or []:
-        items.append({"name": _package_name(name), "size": "", "state": "queued", "percent": None})
+        items.append({"name": _queued_name(name), "size": "", "state": "queued", "percent": None})
     return save_progress(
         {
             "activity": activity,
@@ -200,14 +205,28 @@ def _package_name(raw: str) -> str:
     return name
 
 
+def _queued_name(raw: str) -> str:
+    text = _package_name(raw)
+    return text.split()[0] if text else text
+
+
+def _same_package(queued: str, live: str) -> bool:
+    if queued == live:
+        return True
+    prefix = queued + "-"
+    if not live.startswith(prefix):
+        return False
+    rest = live[len(prefix) :]
+    return bool(rest) and rest[0].isdigit()
+
+
 def _item(data: dict[str, Any], name: str) -> dict[str, Any]:
     items = list(data.get("items") or [])
     for item in items:
-        if item.get("name") == name or str(item.get("name") or "").startswith(name + "-"):
-            data["items"] = items
-            return item
-        if name.startswith(str(item.get("name") or "") + "-"):
-            item["name"] = name
+        queued = str(item.get("name") or "")
+        if _same_package(queued, name):
+            if queued != name and _same_package(queued, name):
+                item["name"] = name
             data["items"] = items
             return item
     item = {"name": name, "size": "", "state": "queued", "percent": None}

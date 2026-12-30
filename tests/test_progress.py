@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from helpers import TempHome
 from osu.flow import check_now
 from osu.progress import feed_line, idle_progress, load_progress, start_activity
-from osu.runner import Result
+from osu.runner import Result, run_streaming
 
 PACMAN_DOWNLOAD = """
 :: Retrieving packages...
@@ -83,6 +83,42 @@ class ProgressTests(unittest.TestCase):
             progress = load_progress()
             self.assertEqual(progress["label"], "Not downloading")
             self.assertEqual(progress["activity"], "not_downloading")
+
+    def test_checkupdates_line_matches_later_pacman_name(self) -> None:
+        with TempHome():
+            start_activity("downloading", "Downloading", ["foo 1 -> 2"])
+            feed_line("foo-1.2-1-any downloading...\n")
+            progress = load_progress()
+            self.assertEqual(len(progress["items"]), 1)
+            self.assertEqual(progress["items"][0]["name"], "foo-1.2-1-any")
+            self.assertEqual(progress["items"][0]["state"], "downloading")
+
+    def test_prefix_does_not_steal_a_longer_package_name(self) -> None:
+        with TempHome():
+            start_activity("downloading", "Downloading", ["python", "python-requests"])
+            feed_line("python-requests-2.32.0-1-any downloading...\n")
+            progress = load_progress()
+            by_name = {item["name"]: item for item in progress["items"]}
+            self.assertEqual(by_name["python"]["state"], "queued")
+            self.assertEqual(by_name["python-requests-2.32.0-1-any"]["state"], "downloading")
+
+    def test_missing_progress_uses_the_current_mode(self) -> None:
+        with TempHome():
+            progress = load_progress(mode="download")
+            self.assertEqual(progress["label"], "Idle")
+            self.assertEqual(progress["activity"], "idle")
+
+    def test_streaming_timeout_stops_a_hung_command(self) -> None:
+        started = __import__("time").monotonic()
+        result = run_streaming(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            lambda _line: None,
+            timeout=0.4,
+        )
+        elapsed = __import__("time").monotonic() - started
+        self.assertTrue(result.timed_out)
+        self.assertEqual(result.returncode, 124)
+        self.assertLess(elapsed, 3)
 
 
 if __name__ == "__main__":

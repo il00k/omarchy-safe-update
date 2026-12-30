@@ -571,6 +571,7 @@ def _install(
         )
         if notice_bits:
             detail = detail + " " + " ".join(notice_bits)
+        progress.set_idle(str(cfg.get("mode") or "notify"))
         return _set(
             state,
             phase="idle",

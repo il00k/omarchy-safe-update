@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import os
+import pty
+import selectors
 import shutil
+import signal
 import subprocess
+import sys
+import time
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
@@ -113,20 +118,42 @@ def run_streaming(
         return Result(cmd, 126, "", str(exc))
     chunks: list[str] = []
     timed_out = False
+    returncode = 1
+    deadline = time.monotonic() + timeout
+    assert proc.stdout is not None
+    selector = selectors.DefaultSelector()
+    selector.register(proc.stdout, selectors.EVENT_READ)
     try:
-        assert proc.stdout is not None
-        try:
-            for line in proc.stdout:
-                chunks.append(line)
-                on_line(line)
-            returncode = proc.wait(timeout=timeout)
-        finally:
-            proc.stdout.close()
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            if not selector.select(remaining):
+                timed_out = True
+                break
+            line = proc.stdout.readline()
+            if line == "":
+                break
+            chunks.append(line)
+            on_line(line)
+        if timed_out:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.wait()
+            returncode = 124
+        else:
+            returncode = proc.wait(timeout=1)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
         timed_out = True
         returncode = 124
+    finally:
+        selector.close()
+        proc.stdout.close()
     output = "".join(chunks)[:max_output]
     return Result(cmd, returncode, output, "", timed_out=timed_out)
 
@@ -148,18 +175,32 @@ def run_passthrough(
             env=dict(env) if env is not None else scrubbed_env(),
         )
         return completed.returncode
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=dict(env) if env is not None else scrubbed_env(),
-    )
-    assert proc.stdout is not None
+    child_env = dict(env) if env is not None else scrubbed_env()
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.execvpe(cmd[0], cmd, child_env)
+        except OSError:
+            os._exit(127)
+    pending = ""
     try:
-        for line in proc.stdout:
-            print(line, end="")
-            on_line(line)
-        return proc.wait()
+        while True:
+            try:
+                chunk = os.read(fd, 1024)
+            except OSError:
+                break
+            if not chunk:
+                break
+            text = chunk.decode("utf-8", "replace")
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            pending += text
+            while "\n" in pending:
+                line, pending = pending.split("\n", 1)
+                on_line(line + "\n")
+        if pending:
+            on_line(pending)
     finally:
-        proc.stdout.close()
+        os.close(fd)
+    _pid, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status)
