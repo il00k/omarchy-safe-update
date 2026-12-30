@@ -146,20 +146,34 @@ def apply_schedule(cfg: dict[str, Any], *, enable: bool = True, runner: Runner =
             return False, enabled.stderr.strip() or f"could not enable {TIMER}"
         from osu.state import load_state
 
+        from osu.state import pause_is_active, save_state
+
         state = load_state()
-        sync_retry_timer(bool(state.get("retry_needed")) and state.get("phase") != "paused", runner)
+        state["timers_enabled"] = True
+        if state.get("phase") == "paused" and not pause_is_active(state):
+            state["phase"] = "waiting" if state.get("retry_needed") else "idle"
+            state["paused_until"] = ""
+        save_state(state)
+        sync_retry_timer(bool(state.get("retry_needed")) and not pause_is_active(state), runner)
     return True, "timer units updated from config"
 
 
 def sync_retry_timer(needed: bool, runner: Runner = run) -> None:
     """Start the retry timer only while a deferred check or install still needs it."""
-    if needed:
+    from osu.state import load_state
+
+    if needed and load_state().get("timers_enabled", True):
         systemctl(["enable", "--now", RETRY_TIMER], runner)
     else:
         systemctl(["disable", "--now", RETRY_TIMER], runner)
 
 
 def disable_timers(runner: Runner = run) -> None:
+    from osu.state import load_state, save_state
+
+    state = load_state()
+    state["timers_enabled"] = False
+    save_state(state)
     for timer in (TIMER, RETRY_TIMER):
         systemctl(["disable", "--now", timer], runner)
 

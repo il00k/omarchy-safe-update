@@ -38,6 +38,7 @@ class InstallTests(unittest.TestCase):
             desktop_text = desktop.read_text(encoding="utf-8")
             self.assertIn("Name=Omarchy Safe Update", desktop_text)
             self.assertIn("menu --from-desktop", desktop_text)
+            self.assertIn(f'Exec="{binary}" menu --from-desktop', desktop_text)
             self.assertIn(str(icon), desktop_text)
             self.assertIn("X-Omarchy-Safe-Update=true", desktop_text)
             menu = subprocess.run([str(binary), "menu"], env=env, input="4\n", capture_output=True, text=True)
@@ -155,6 +156,57 @@ exit 1
             self.assertIn("not known", install.stderr)
             self.assertIn("bar widget was not enabled", install.stderr)
             self.assertTrue((home / ".local" / "bin" / "omarchy-safe-update").is_symlink())
+
+    def test_install_does_not_write_through_desktop_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            apps = home / ".local" / "share" / "applications"
+            apps.mkdir(parents=True)
+            target = home / "foreign.desktop"
+            target.write_text("omarchy-safe-update\nkeep me\n", encoding="utf-8")
+            desktop = apps / "omarchy-safe-update.desktop"
+            desktop.symlink_to(target)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                    "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "OSU_SKIP_SYSTEMCTL": "1",
+                }
+            )
+            install = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
+            self.assertEqual(target.read_text(encoding="utf-8"), "omarchy-safe-update\nkeep me\n")
+            self.assertFalse(desktop.is_symlink())
+            self.assertIn("Name=Omarchy Safe Update", desktop.read_text(encoding="utf-8"))
+
+    def test_menu_relaunch_uses_the_installed_command(self) -> None:
+        sys.path.insert(0, str(ROOT / "lib"))
+        from osu.menu import installed_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            bindir = home / ".local" / "bin"
+            bindir.mkdir(parents=True)
+            command = bindir / "omarchy-safe-update"
+            command.write_text("#!/bin/sh\n", encoding="utf-8")
+            old_home = os.environ.get("HOME")
+            old_osu = os.environ.get("OSU_HOME")
+            os.environ["HOME"] = str(home)
+            os.environ["OSU_HOME"] = str(home)
+            try:
+                self.assertEqual(installed_command(), str(command))
+            finally:
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
+                if old_osu is None:
+                    os.environ.pop("OSU_HOME", None)
+                else:
+                    os.environ["OSU_HOME"] = old_osu
 
     def test_install_refuses_foreign_binary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

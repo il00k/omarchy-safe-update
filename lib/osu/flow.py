@@ -16,6 +16,7 @@ from osu.state import (
     iso,
     load_state,
     parse_iso,
+    pause_is_active,
     save_state,
     utcnow,
 )
@@ -26,17 +27,30 @@ Runner = Callable[..., Result]
 def _set(state: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     state.update(kwargs)
     save_state(state)
-    timer.sync_retry_timer(bool(state.get("retry_needed")) and not _paused(state))
+    timer.sync_retry_timer(
+        bool(state.get("retry_needed"))
+        and not _paused(state)
+        and state.get("timers_enabled", True)
+    )
     return state
 
 
 def _paused(state: dict[str, Any]) -> bool:
-    until = parse_iso(state.get("paused_until") or "")
-    if until and until > utcnow():
-        return True
-    if state.get("phase") == "paused" and not state.get("paused_until"):
-        return True
-    return False
+    return pause_is_active(state)
+
+
+def _clear_expired_pause(state: dict[str, Any]) -> dict[str, Any]:
+    if state.get("phase") == "paused" and not _paused(state):
+        state["phase"] = "waiting" if state.get("retry_needed") else "idle"
+        state["paused_until"] = ""
+        state["label"] = "Waiting" if state.get("retry_needed") else (
+            "Not checked yet" if not state.get("checked") else "No updates"
+        )
+        state["color"] = "orange" if state.get("retry_needed") else "gray"
+        state["detail"] = "The pause ended."
+        save_state(state)
+        timer.sync_retry_timer(bool(state.get("retry_needed")) and state.get("timers_enabled", True))
+    return state
 
 
 def tick(
@@ -48,7 +62,7 @@ def tick(
     runner: Runner = run,
 ) -> dict[str, Any]:
     with exclusive_lock():
-        state = load_state()
+        state = _clear_expired_pause(load_state())
         if _paused(state):
             return _set(
                 state,
@@ -86,7 +100,7 @@ def tick(
 
 def check_now(cfg: dict[str, Any], *, dry_run: bool = False, runner: Runner = run) -> dict[str, Any]:
     with exclusive_lock():
-        state = load_state()
+        state = _clear_expired_pause(load_state())
         if _paused(state):
             return _set(
                 state,
@@ -393,7 +407,14 @@ def _install(
         ok, detail = snapshot.snapshot_support(runner)
         if not ok:
             notify.send(cfg, "Update stopped", detail, event="snapshot_missing", runner=runner)
-            return _set(state, phase="failed", color="orange", label="Stopped", detail=detail)
+            return _set(
+                state,
+                phase="failed",
+                color="orange",
+                label="Stopped",
+                detail=detail,
+                retry_needed=False,
+            )
 
     baseline = health.snapshot_baseline(cfg, runner)
     ensure_private_dir(state_dir())
@@ -406,7 +427,14 @@ def _install(
     except OSError as exc:
         detail = f"Could not back up ~/.config: {exc}"
         notify.send(cfg, "Update stopped", detail, event="backup_failed", runner=runner)
-        return _set(state, phase="failed", color="orange", label="Stopped", detail=detail)
+        return _set(
+            state,
+            phase="failed",
+            color="orange",
+            label="Stopped",
+            detail=detail,
+            retry_needed=False,
+        )
 
     if _cancel_requested():
         return _cancelled_before_install(state)

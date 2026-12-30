@@ -239,6 +239,31 @@ class TimerTests(unittest.TestCase):
                 if previous is not None:
                     os.environ["OSU_SKIP_SYSTEMCTL"] = previous
 
+    def test_disabled_timers_stay_disabled_when_a_retry_is_needed(self) -> None:
+        from osu.timer import disable_timers, sync_retry_timer
+
+        calls: list[list[str]] = []
+
+        def runner(argv, timeout=20):
+            calls.append(list(argv))
+            from osu.runner import Result
+
+            return Result(list(argv), 0, "", "")
+
+        with TempHome():
+            previous = os.environ.pop("OSU_SKIP_SYSTEMCTL", None)
+            try:
+                disable_timers(runner)
+                calls.clear()
+                sync_retry_timer(True, runner)
+                self.assertEqual(
+                    calls,
+                    [["systemctl", "--user", "disable", "--now", "omarchy-safe-update-retry.timer"]],
+                )
+            finally:
+                if previous is not None:
+                    os.environ["OSU_SKIP_SYSTEMCTL"] = previous
+
 
 class MiscTests(unittest.TestCase):
     def test_omarchy_update_flags(self) -> None:

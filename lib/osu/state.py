@@ -46,6 +46,15 @@ def parse_iso(value: str | None) -> datetime | None:
     return parsed
 
 
+def pause_is_active(state: dict[str, Any]) -> bool:
+    until = parse_iso(state.get("paused_until") or "")
+    if until and until > utcnow():
+        return True
+    if state.get("phase") == "paused" and not state.get("paused_until"):
+        return True
+    return False
+
+
 def default_state() -> dict[str, Any]:
     return {
         "schema": 1,
@@ -62,6 +71,7 @@ def default_state() -> dict[str, Any]:
         "waiting_for": [],
         "approved_at": "",
         "paused_until": "",
+        "timers_enabled": True,
         "last_check": "",
         "last_download": "",
         "last_result": "",

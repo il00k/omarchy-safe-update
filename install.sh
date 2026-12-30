@@ -136,7 +136,17 @@ fi
 refuse_foreign "$DESKTOP_FILE"
 refuse_foreign "$ICON_FILE"
 mkdir -p -- "$APP_DIR" "$ICON_DIR"
+# Replace a symlink itself. Do not write through it into another file.
+if [[ -L $ICON_FILE ]]; then
+  rm -f -- "$ICON_FILE"
+fi
+if [[ -L $DESKTOP_FILE ]]; then
+  rm -f -- "$DESKTOP_FILE"
+fi
 cp -- "$ROOT/share/omarchy-safe-update.svg" "$ICON_FILE"
+desktop_exec="$BIN"
+desktop_exec="${desktop_exec//\\/\\\\}"
+desktop_exec="${desktop_exec//\"/\\\"}"
 cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
@@ -144,7 +154,7 @@ Version=1.0
 Name=Omarchy Safe Update
 GenericName=Update checker
 Comment=Check for Omarchy updates and approve them yourself
-Exec=$BIN menu --from-desktop
+Exec="$desktop_exec" menu --from-desktop
 Icon=$ICON_FILE
 Terminal=true
 Categories=System;Settings;

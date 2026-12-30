@@ -45,10 +45,22 @@ def show_settings() -> None:
     print(f"Edit settings in {config_file()}")
 
 
+def installed_command() -> str:
+    from osu.paths import user_bin
+
+    candidate = user_bin() / "omarchy-safe-update"
+    if candidate.exists():
+        return str(candidate)
+    invoked = sys.argv[0]
+    if invoked and invoked != "-m":
+        return invoked
+    return "omarchy-safe-update"
+
+
 def relaunch_in_terminal() -> int:
     from osu.runner import which
 
-    command = ["omarchy-safe-update", "menu"]
+    command = [installed_command(), "menu"]
     launcher = None
     if which("omarchy-launch-terminal"):
         launcher = ["omarchy-launch-terminal", *command]

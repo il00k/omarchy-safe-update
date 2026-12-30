@@ -118,6 +118,45 @@ class FlowTests(unittest.TestCase):
             self.assertTrue(state["retry_needed"])
             self.assertEqual(state["label"], "Waiting")
 
+    def test_stopped_install_clears_an_earlier_retry(self) -> None:
+        with TempHome() as env:
+            checker = env.root / "checkupdates"
+            checker.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            checker.chmod(0o755)
+            os.environ["OSU_CHECKUPDATES"] = str(checker)
+            ready = check_now(load(), dry_run=True)
+            self.assertEqual(ready["phase"], "ready")
+            from osu.state import load_state, save_state
+
+            waiting = load_state()
+            waiting["retry_needed"] = True
+            save_state(waiting)
+            cfg = load()
+            cfg["backup"]["require_snapshot"] = True
+            cfg["wait"]["enabled"] = False
+            state = approve(cfg, assume_yes=True, dry_run=True)
+            self.assertEqual(state["label"], "Stopped")
+            self.assertFalse(state["retry_needed"])
+
+    def test_expired_pause_restores_a_pending_retry(self) -> None:
+        with TempHome():
+            from datetime import timedelta
+            from osu.state import iso, load_state, save_state, utcnow
+
+            state = load_state()
+            state.update(
+                {
+                    "phase": "paused",
+                    "paused_until": iso(utcnow() - timedelta(minutes=1)),
+                    "retry_needed": True,
+                    "checked": True,
+                }
+            )
+            save_state(state)
+            resumed = tick(load(), retry=True, dry_run=True)
+            self.assertNotEqual(resumed.get("phase"), "paused")
+            self.assertNotEqual(resumed.get("label"), "Paused")
+
     def test_notify_check_does_not_leave_a_retry_pending(self) -> None:
         with TempHome() as env:
             checker = env.root / "checkupdates"
