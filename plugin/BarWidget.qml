@@ -124,49 +124,26 @@ BarWidget {
       return
     root.pendingHeight = wanted
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
-    fitProcess.command = ["python3", "-c", root.fitScript(width, wanted)]
+    fitProcess.command = ["python3", root.fitHelperPath(), String(width), String(wanted)]
     fitProcess.running = true
   }
 
-  function fitScript(width, height) {
-    return "import json,subprocess,sys\n"
-      + "title='Omarchy Safe Update'\n"
-      + "def dispatch(lua, legacy):\n"
-      + "    result=subprocess.run(['hyprctl','dispatch',lua],capture_output=True,text=True)\n"
-      + "    if result.returncode==0 and result.stdout.strip()=='ok':\n"
-      + "        return True\n"
-      + "    fallback=subprocess.run(['hyprctl','dispatch',*legacy],capture_output=True,text=True)\n"
-      + "    if fallback.returncode==0 and fallback.stdout.strip() in {'ok',''}:\n"
-      + "        return True\n"
-      + "    sys.stderr.write('Could not resize the Safe Update window. Lua dispatch: %s %s Legacy dispatch: %s %s\\n' % (result.stdout.strip(), result.stderr.strip(), fallback.stdout.strip(), fallback.stderr.strip()))\n"
-      + "    return False\n"
-      + "clients=json.loads(subprocess.check_output(['hyprctl','clients','-j']))\n"
-      + "win=next((c for c in clients if c.get('title')==title),None)\n"
-      + "if not win:\n"
-      + "    sys.stderr.write('Could not find the Safe Update window to resize it.\\n')\n"
-      + "    raise SystemExit(1)\n"
-      + "address=win.get('address') or ''\n"
-      + "window='address:'+address\n"
-      + "if not dispatch('hl.dsp.window.resize({ window = \"%s\", x = %d, y = %d })' % (window, " + width + ", " + height + "), ['resizewindowpixel','exact " + width + " " + height + ",address:'+address]):\n"
-      + "    raise SystemExit(1)\n"
-      + "clients=json.loads(subprocess.check_output(['hyprctl','clients','-j']))\n"
-      + "monitors=json.loads(subprocess.check_output(['hyprctl','monitors','-j']))\n"
-      + "win=next((c for c in clients if c.get('title')==title),None)\n"
-      + "if not win:\n raise SystemExit(0)\n"
-      + "mon=next((m for m in monitors if m.get('id')==win.get('monitor')),None)\n"
-      + "if not mon:\n raise SystemExit(0)\n"
-      + "x,y=win['at']\n"
-      + "w,h=win['size']\n"
-      + "scale=float(mon.get('scale') or 1)\n"
-      + "rotated=int(mon.get('transform') or 0)%2==1\n"
-      + "logical_w=int((mon['height'] if rotated else mon['width'])/scale)\n"
-      + "logical_h=int((mon['width'] if rotated else mon['height'])/scale)\n"
-      + "max_x=mon['x']+max(0, logical_w-w)\n"
-      + "max_y=mon['y']+max(0, logical_h-h)\n"
-      + "nx=min(max(x, mon['x']), max_x)\n"
-      + "ny=min(max(y, mon['y']), max_y)\n"
-      + "if (nx,ny)!=(x,y) and not dispatch('hl.dsp.window.move({ window = \"%s\", x = %d, y = %d })' % (window, nx, ny), ['movewindowpixel','exact %d %d,address:%s'%(nx,ny,address)]):\n"
-      + "    raise SystemExit(1)\n"
+  function fitHelperPath() {
+    var url = Qt.resolvedUrl("fit-window.py").toString()
+    if (url.indexOf("file://") === 0)
+      return decodeURIComponent(url.substring(7))
+    return url
+  }
+
+  function revealSettings() {
+    Qt.callLater(function() {
+      if (!root.popupOpen)
+        return
+      if (root.settingsOpen)
+        scroller.contentY = Math.max(0, settingsBlock.y)
+      else
+        scroller.contentY = 0
+    })
   }
 
   Process {
@@ -183,6 +160,8 @@ BarWidget {
         root.fitAttempts = 0
         if (root.actionNote.indexOf("Could not resize") === 0 || root.actionNote.indexOf("Could not find the Safe Update") === 0)
           root.actionNote = ""
+        if (root.settingsOpen)
+          root.revealSettings()
       } else {
         root.fittedHeight = 0
         if (root.actionNote === "")
@@ -204,6 +183,8 @@ BarWidget {
     if (root.popupOpen)
       root.takePopupFocus()
   }
+
+  onSettingsOpenChanged: root.revealSettings()
 
   focus: root.popupOpen
   Keys.onEscapePressed: {
@@ -918,6 +899,7 @@ BarWidget {
           }
 
           Column {
+            id: settingsBlock
             visible: root.settingsOpen
             width: parent.width
             spacing: 8

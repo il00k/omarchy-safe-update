@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FIT = ROOT / "plugin" / "fit-window.py"
+
+FAKE_HYPRCTL = r'''#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+state_path = Path(os.environ["OSU_FIT_STATE"])
+state = json.loads(state_path.read_text())
+args = sys.argv[1:]
+
+def save():
+    state_path.write_text(json.dumps(state))
+
+if args[:2] == ["clients", "-j"]:
+    print(json.dumps([state["window"]]))
+    raise SystemExit(0)
+if args[:2] == ["monitors", "-j"]:
+    print(json.dumps([state["monitor"]]))
+    raise SystemExit(0)
+if args[:1] == ["dispatch"]:
+    command = " ".join(args[1:])
+    state.setdefault("dispatches", []).append(command)
+    window = state["window"]
+    if "window.resize" in command or command.startswith("resizewindowpixel"):
+        old_h = window["size"][1]
+        new_h = state["resize_to"][1]
+        window["size"] = list(state["resize_to"])
+        # Hyprland grows from the center.
+        window["at"][1] = int(window["at"][1] - (new_h - old_h) / 2)
+        save()
+        print("ok")
+        raise SystemExit(0)
+    if "window.move" in command or command.startswith("movewindowpixel"):
+        if "x = " in command:
+            x = int(command.split("x = ", 1)[1].split(",", 1)[0])
+            y = int(command.split("y = ", 1)[1].split("}", 1)[0])
+        else:
+            parts = command.split("exact ", 1)[1].split(",", 1)[0].split()
+            x, y = int(parts[0]), int(parts[1])
+        window["at"] = [x, y]
+        save()
+        print("ok")
+        raise SystemExit(0)
+    print("unknown dispatch", file=sys.stderr)
+    raise SystemExit(1)
+print("unknown command", file=sys.stderr)
+raise SystemExit(1)
+'''
+
+
+class FitWindowTests(unittest.TestCase):
+    def run_fit(self, window_at, window_size, resize_to, reserved=None, monitor=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            hyprctl = bindir / "hyprctl"
+            hyprctl.write_text(FAKE_HYPRCTL, encoding="utf-8")
+            hyprctl.chmod(hyprctl.stat().st_mode | stat.S_IEXEC)
+            state_path = Path(tmp) / "state.json"
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "window": {
+                            "title": "Omarchy Safe Update",
+                            "address": "0xabc",
+                            "monitor": 0,
+                            "at": list(window_at),
+                            "size": list(window_size),
+                        },
+                        "monitor": monitor
+                        or {
+                            "id": 0,
+                            "x": 0,
+                            "y": 0,
+                            "width": 1920,
+                            "height": 1080,
+                            "scale": 1,
+                            "transform": 0,
+                            "reserved": reserved or [0, 20, 0, 0],
+                        },
+                        "resize_to": list(resize_to),
+                        "dispatches": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+            env["OSU_FIT_STATE"] = str(state_path)
+            result = subprocess.run(
+                [sys.executable, str(FIT), str(resize_to[0]), str(resize_to[1])],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            return result, state
+
+    def test_settings_grow_keeps_the_dragged_top_edge(self) -> None:
+        result, state = self.run_fit((243, 65), (580, 538), (580, 653))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state["window"]["at"], [243, 65])
+        self.assertEqual(state["window"]["size"], [580, 653])
+
+    def test_grow_moves_up_only_when_the_bottom_would_leave_the_screen(self) -> None:
+        result, state = self.run_fit((243, 500), (580, 538), (580, 653))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state["window"]["at"][0], 243)
+        self.assertEqual(state["window"]["at"][1], 1080 - 653)
+        self.assertGreaterEqual(state["window"]["at"][1], 20)
+
+    def test_grow_never_moves_above_the_reserved_bar(self) -> None:
+        result, state = self.run_fit((40, 200), (580, 538), (580, 1070))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state["window"]["at"][1], 20)
+
+    def test_open_and_close_keep_the_same_rounded_position(self) -> None:
+        opened, state = self.run_fit((243.4, 65.4), (580, 538), (580, 653))
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        self.assertEqual(state["window"]["at"], [243, 65])
+        closed, state = self.run_fit(tuple(state["window"]["at"]), (580, 653), (580, 538))
+        self.assertEqual(closed.returncode, 0, closed.stderr)
+        self.assertEqual(state["window"]["at"], [243, 65])
+
+
+if __name__ == "__main__":
+    unittest.main()

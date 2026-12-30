@@ -21,6 +21,8 @@ Turn on `accessibility.color_palette = "colorblind-safe"` if you also want blue,
 
 Left-click the icon to open the status window in the center of the screen. Drag the title bar to move it. It stays open until you choose **Close** or **Quit**, or press Esc. It does not need Tk or any other extra package.
 
+Opening **Settings** grows the window downward and keeps the top edge where you left it. The window moves up only when the bottom would leave the screen, and it stays below the bar.
+
 The installer adds a Hyprland window rule so that window floats and opens centered. The rule matches class `org.quickshell` and title `Omarchy Safe Update`. The uninstaller removes that rule.
 
 The window shows:

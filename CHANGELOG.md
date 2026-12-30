@@ -29,3 +29,4 @@ First version of Omarchy Safe Update.
 - The status view is a centered floating window. Drag the title to move it. The installer adds a Hyprland rule for that window, and the uninstaller removes the rule.
 - The Hyprland rule is added through a symlinked config, unowned rule files are left alone, and uninstall leaves the config intact if the end marker is missing.
 - The status window has a clearer header, larger text, update cards, and a pinned button bar. Plugin updates show as updates available, and the last check time uses the local clock.
+- Opening Settings grows the status window downward and keeps the top edge in place. The window moves up only when the bottom would leave the screen, and it stays below the bar.
