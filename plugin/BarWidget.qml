@@ -16,7 +16,7 @@ BarWidget {
 
   property var statusData: null
 
-  implicitWidth: button.implicitWidth
+  implicitWidth: Math.max(button.implicitWidth, root.look().high_contrast ? contrastLabel.implicitWidth + 18 : 0)
   implicitHeight: button.implicitHeight
 
   function look() {
@@ -118,9 +118,9 @@ BarWidget {
     id: pulse
     running: !root.look().reduced_motion && root.statusData && root.statusData.phase === "checking"
     loops: Animation.Infinite
-    NumberAnimation { target: button; property: "opacity"; from: 1; to: 0.55; duration: 700 }
-    NumberAnimation { target: button; property: "opacity"; from: 0.55; to: 1; duration: 700 }
-    onStopped: button.opacity = 1
+    NumberAnimation { target: root; property: "opacity"; from: 1; to: 0.55; duration: 700 }
+    NumberAnimation { target: root; property: "opacity"; from: 0.55; to: 1; duration: 700 }
+    onStopped: root.opacity = 1
   }
 
   WidgetButton {
@@ -131,9 +131,10 @@ BarWidget {
     tooltipText: root.statusData && root.statusData.detail ? root.statusData.detail : "Safe Update"
     active: true
     activeColor: root.statusColor()
-    opacity: 1
-    font.bold: root.look().high_contrast
-    font.pixelSize: root.look().large_text ? Math.round((button.fontSize || 13) * 1.25) : (button.fontSize || 13)
+    // Current Omarchy WidgetButton exposes fontSize, not a font group.
+    fontSize: root.look().large_text ? Math.round(Style.font.body * 1.25) : Style.font.body
+    // Bold is not a WidgetButton property. High contrast draws its own label.
+    labelVisible: !root.look().high_contrast
     Accessible.name: root.statusData && root.statusData.label ? root.statusData.label : "Safe Update"
     Accessible.description: root.statusData && root.statusData.detail ? root.statusData.detail : "Safe Update status"
     onPressed: function(mouseButton) {
@@ -145,5 +146,17 @@ BarWidget {
         openProcess.running = true
       }
     }
+  }
+
+  Text {
+    id: contrastLabel
+    visible: root.look().high_contrast
+    anchors.centerIn: parent
+    text: root.barText()
+    color: root.statusColor()
+    font.family: button.fontFamily
+    font.pixelSize: button.fontSize
+    font.bold: true
+    textFormat: Text.PlainText
   }
 }

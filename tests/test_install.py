@@ -31,6 +31,21 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
             binary = home / ".local" / "bin" / "omarchy-safe-update"
             self.assertTrue(binary.is_symlink())
+            desktop = home / ".local" / "share" / "applications" / "omarchy-safe-update.desktop"
+            icon = home / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "omarchy-safe-update.svg"
+            self.assertTrue(desktop.is_file())
+            self.assertTrue(icon.is_file())
+            desktop_text = desktop.read_text(encoding="utf-8")
+            self.assertIn("Name=Omarchy Safe Update", desktop_text)
+            self.assertIn("menu --from-desktop", desktop_text)
+            self.assertIn(str(icon), desktop_text)
+            self.assertIn("X-Omarchy-Safe-Update=true", desktop_text)
+            menu = subprocess.run([str(binary), "menu"], env=env, input="4\n", capture_output=True, text=True)
+            self.assertEqual(menu.returncode, 0, menu.stderr)
+            self.assertIn("Not checked yet", menu.stdout)
+            self.assertIn("Check now", menu.stdout)
+            self.assertIn("Update now", menu.stdout)
+            self.assertIn("Settings", menu.stdout)
             status = subprocess.run([str(binary), "status"], env=env, capture_output=True, text=True)
             self.assertEqual(status.returncode, 0, status.stderr)
             self.assertIn("Not checked yet", status.stdout)
@@ -39,6 +54,107 @@ class InstallTests(unittest.TestCase):
             uninstall = subprocess.run(["bash", str(ROOT / "uninstall.sh")], env=env, capture_output=True, text=True)
             self.assertEqual(uninstall.returncode, 0, uninstall.stderr + uninstall.stdout)
             self.assertFalse(binary.exists())
+            self.assertFalse(desktop.exists())
+            self.assertFalse(icon.exists())
+
+    def test_first_install_rescans_then_enables_widget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            bindir = home / "bin"
+            bindir.mkdir(parents=True)
+            (home / ".config" / "omarchy").mkdir(parents=True)
+            state = home / "plugin-state"
+            state.write_text("unknown\n", encoding="utf-8")
+            omarchy = bindir / "omarchy"
+            omarchy.write_text(
+                """#!/bin/sh
+state="$HOME/plugin-state"
+if [ "$1" = plugin ] && [ "$2" = enable ]; then
+  if [ "$(cat "$state")" = unknown ]; then
+    echo "omarchy-plugin-enable: plugin '$3' is not known; run: omarchy-shell shell rescanPlugins" >&2
+    exit 1
+  fi
+  echo enabled > "$state"
+  echo "Enabled $3"
+  exit 0
+fi
+if [ "$1" = plugin ] && [ "$2" = list ]; then
+  if [ "$(cat "$state")" = enabled ]; then
+    echo '[{"id":"io.github.il00k.safe-update","enabled":true}]'
+  else
+    echo '[{"id":"io.github.il00k.safe-update","enabled":false}]'
+  fi
+  exit 0
+fi
+echo "unexpected omarchy args: $*" >&2
+exit 1
+""",
+                encoding="utf-8",
+            )
+            omarchy.chmod(0o755)
+            shell = bindir / "omarchy-shell"
+            shell.write_text(
+                """#!/bin/sh
+if [ "$1" = shell ] && [ "$2" = rescanPlugins ]; then
+  echo known > "$HOME/plugin-state"
+  exit 0
+fi
+echo "unexpected omarchy-shell args: $*" >&2
+exit 1
+""",
+                encoding="utf-8",
+            )
+            shell.chmod(0o755)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                    "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "OSU_SKIP_SYSTEMCTL": "1",
+                    "PATH": f"{bindir}:{home / '.local' / 'bin'}:{env.get('PATH', '')}",
+                }
+            )
+            install = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
+            self.assertEqual(state.read_text(encoding="utf-8").strip(), "enabled")
+            self.assertIn("Enabled the Safe Update bar widget.", install.stdout)
+
+    def test_install_reports_widget_enable_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            bindir = home / "bin"
+            bindir.mkdir(parents=True)
+            (home / ".config" / "omarchy").mkdir(parents=True)
+            omarchy = bindir / "omarchy"
+            omarchy.write_text(
+                """#!/bin/sh
+echo "omarchy-plugin-enable: plugin is not known; run: omarchy-shell shell rescanPlugins" >&2
+exit 1
+""",
+                encoding="utf-8",
+            )
+            omarchy.chmod(0o755)
+            shell = bindir / "omarchy-shell"
+            shell.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            shell.chmod(0o755)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                    "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "OSU_SKIP_SYSTEMCTL": "1",
+                    "PATH": f"{bindir}:{env.get('PATH', '')}",
+                }
+            )
+            install = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertNotEqual(install.returncode, 0)
+            self.assertIn("not known", install.stderr)
+            self.assertIn("bar widget was not enabled", install.stderr)
+            self.assertTrue((home / ".local" / "bin" / "omarchy-safe-update").is_symlink())
 
     def test_install_refuses_foreign_binary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

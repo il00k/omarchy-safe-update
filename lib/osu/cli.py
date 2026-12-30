@@ -195,6 +195,12 @@ def cmd_helper(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_menu(args: argparse.Namespace) -> int:
+    from osu.menu import run_menu
+
+    return run_menu(from_desktop=args.from_desktop)
+
+
 def cmd_config(args: argparse.Namespace) -> int:
     cfg = _cfg()
     if args.config_action == "show":
@@ -267,6 +273,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     opener = sub.add_parser("open", help="open a terminal to approve")
     opener.set_defaults(func=cmd_open)
+
+    menu = sub.add_parser("menu", help="show status and offer check, update, and settings")
+    menu.add_argument("--from-desktop", action="store_true", help="open a terminal when launched from the app menu")
+    menu.set_defaults(func=cmd_menu)
 
     timer_parser = sub.add_parser("timer", help="write or inspect systemd user timers")
     timer_parser.add_argument("timer_action", choices=["apply", "status", "disable"])

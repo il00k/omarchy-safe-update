@@ -207,6 +207,37 @@ class TimerTests(unittest.TestCase):
             text = timer.read_text(encoding="utf-8")
             self.assertTrue(text.startswith(MARKER))
             self.assertIn("OnCalendar=Sun *-*-* 14:00:00", text)
+            retry = env.home / ".config" / "systemd" / "user" / "omarchy-safe-update-retry.timer"
+            retry_text = retry.read_text(encoding="utf-8")
+            self.assertIn("OnActiveSec=15min", retry_text)
+            self.assertNotIn("OnBootSec=", retry_text)
+
+    def test_retry_timer_starts_only_when_a_retry_is_needed(self) -> None:
+        from osu.timer import apply_schedule, sync_retry_timer
+
+        calls: list[list[str]] = []
+
+        def runner(argv, timeout=20):
+            calls.append(list(argv))
+            from osu.runner import Result
+
+            return Result(list(argv), 0, "", "")
+
+        with TempHome():
+            previous = os.environ.pop("OSU_SKIP_SYSTEMCTL", None)
+            try:
+                cfg = load()
+                ok, _ = apply_schedule(cfg, runner=runner)
+                self.assertTrue(ok)
+                self.assertIn(["systemctl", "--user", "enable", "--now", "omarchy-safe-update.timer"], calls)
+                self.assertIn(["systemctl", "--user", "disable", "--now", "omarchy-safe-update-retry.timer"], calls)
+                self.assertNotIn(["systemctl", "--user", "enable", "--now", "omarchy-safe-update-retry.timer"], calls)
+                calls.clear()
+                sync_retry_timer(True, runner)
+                self.assertEqual(calls, [["systemctl", "--user", "enable", "--now", "omarchy-safe-update-retry.timer"]])
+            finally:
+                if previous is not None:
+                    os.environ["OSU_SKIP_SYSTEMCTL"] = previous
 
 
 class MiscTests(unittest.TestCase):

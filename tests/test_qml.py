@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WIDGET = ROOT / "plugin" / "BarWidget.qml"
+
+# Properties and signals on current Omarchy shell/Ui/WidgetButton.qml.
+# WidgetButton is an Item, so it has no font group.
+WIDGET_BUTTON_API = {
+    "bar",
+    "text",
+    "fontFamily",
+    "fontSize",
+    "foreground",
+    "activeColor",
+    "active",
+    "horizontalMargin",
+    "verticalPadding",
+    "fixedWidth",
+    "fixedHeight",
+    "textRotation",
+    "keepSpace",
+    "dimmed",
+    "concealed",
+    "interactive",
+    "pressable",
+    "useActiveColor",
+    "maintainIndicatorReveal",
+    "labelVisible",
+    "centerFigures",
+    "hasVisualContent",
+    "revealHost",
+    "tooltipText",
+    "registeredBar",
+    "heldButtons",
+    "pressFeedbackButtons",
+    "pressScale",
+    "vertical",
+    "barSize",
+    "scaledHorizontalMargin",
+    "scaledVerticalPadding",
+    "tooltipHovered",
+    "labelWidth",
+    "iconLabel",
+    "iconPaintedWidth",
+    "iconPaintedHeight",
+    "iconCenterErrorX",
+    "iconCenterErrorY",
+    "iconFontFamily",
+    "pressed",
+    "wheelMoved",
+}
+
+ITEM_API = {
+    "id",
+    "anchors",
+    "opacity",
+    "visible",
+    "enabled",
+    "z",
+    "x",
+    "y",
+    "width",
+    "height",
+    "implicitWidth",
+    "implicitHeight",
+    "scale",
+    "rotation",
+    "clip",
+    "focus",
+    "Accessible",
+}
+
+
+def widget_button_block(source: str) -> str:
+    match = re.search(r"WidgetButton\s*\{", source)
+    if not match:
+        raise AssertionError("BarWidget.qml does not use WidgetButton")
+    start = match.end() - 1
+    depth = 0
+    for index, char in enumerate(source[start:], start):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : index + 1]
+    raise AssertionError("WidgetButton block is not closed")
+
+
+def assigned_properties(block: str) -> list[str]:
+    names = []
+    for raw in block.splitlines():
+        line = raw.split("//", 1)[0].strip()
+        match = re.match(r"(?:readonly\s+)?(?:property\s+\w+\s+)?([A-Za-z_][\w.]*)\s*:", line)
+        if not match:
+            continue
+        names.append(match.group(1))
+    return names
+
+
+def unknown_widget_button_properties(source: str) -> list[str]:
+    unknown = []
+    for name in assigned_properties(widget_button_block(source)):
+        root = name.split(".", 1)[0]
+        if root.startswith("on") and root[2:3].isupper():
+            signal = root[2].lower() + root[3:]
+            if signal not in WIDGET_BUTTON_API:
+                unknown.append(name)
+            continue
+        if root not in WIDGET_BUTTON_API and root not in ITEM_API:
+            unknown.append(name)
+    return unknown
+
+
+class QmlApiTests(unittest.TestCase):
+    def test_bar_widget_uses_only_widget_button_properties(self) -> None:
+        source = WIDGET.read_text(encoding="utf-8")
+        self.assertEqual(unknown_widget_button_properties(source), [])
+        self.assertNotRegex(widget_button_block(source), r"(?m)^\s*font\.")
+        self.assertIn("fontSize:", source)
+        self.assertIn("font.bold: true", source)
+
+    def test_lint_rejects_font_group_on_widget_button(self) -> None:
+        broken = """
+WidgetButton {
+  text: "Safe Update"
+  font.bold: true
+  font.pixelSize: 16
+}
+"""
+        unknown = unknown_widget_button_properties(broken)
+        self.assertIn("font.bold", unknown)
+        self.assertIn("font.pixelSize", unknown)
+
+
+if __name__ == "__main__":
+    unittest.main()

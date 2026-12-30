@@ -98,8 +98,8 @@ def render_units(cfg: dict[str, Any]) -> dict[str, str]:
         "Description=Retry blocked Omarchy update checks soon\n"
         "\n"
         "[Timer]\n"
-        f"OnUnitActiveSec={retry}min\n"
-        "OnBootSec=5min\n"
+        f"OnActiveSec={retry}min\n"
+        f"OnUnitInactiveSec={retry}min\n"
         "Persistent=true\n"
         "\n"
         "[Install]\n"
@@ -141,11 +141,22 @@ def apply_schedule(cfg: dict[str, Any], *, enable: bool = True, runner: Runner =
     if not reload.ok:
         return False, reload.stderr.strip() or "systemctl --user daemon-reload failed"
     if enable:
-        for timer in (TIMER, RETRY_TIMER):
-            enabled = systemctl(["enable", "--now", timer], runner)
-            if not enabled.ok:
-                return False, enabled.stderr.strip() or f"could not enable {timer}"
+        enabled = systemctl(["enable", "--now", TIMER], runner)
+        if not enabled.ok:
+            return False, enabled.stderr.strip() or f"could not enable {TIMER}"
+        from osu.state import load_state
+
+        state = load_state()
+        sync_retry_timer(bool(state.get("retry_needed")) and state.get("phase") != "paused", runner)
     return True, "timer units updated from config"
+
+
+def sync_retry_timer(needed: bool, runner: Runner = run) -> None:
+    """Start the retry timer only while a deferred check or install still needs it."""
+    if needed:
+        systemctl(["enable", "--now", RETRY_TIMER], runner)
+    else:
+        systemctl(["disable", "--now", RETRY_TIMER], runner)
 
 
 def disable_timers(runner: Runner = run) -> None:

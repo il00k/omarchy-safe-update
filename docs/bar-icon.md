@@ -12,6 +12,8 @@ The default palette follows your Omarchy theme. If you want the colorblind-safe 
 
 Shapes are on by default. You can turn labels, shapes, high contrast, larger text, and reduced motion on or off in `[accessibility]`. See [Configuration](configuration.md).
 
+Larger text uses the bar button's own text size. High contrast draws the label in bold, because the current Omarchy bar button does not expose a font weight.
+
 ## Labels you may see
 
 | Label | Usual state | Meaning |

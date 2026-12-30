@@ -6,7 +6,7 @@ import os
 from datetime import timedelta
 from typing import Any, Callable
 
-from osu import backup, check, conditions, download, health, notify, snapshot
+from osu import backup, check, conditions, download, health, notify, snapshot, timer
 from osu.paths import cancel_flag, ensure_private_dir, state_dir
 from osu.risk import classify
 from osu.runner import Result, run, run_passthrough, which
@@ -26,6 +26,7 @@ Runner = Callable[..., Result]
 def _set(state: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     state.update(kwargs)
     save_state(state)
+    timer.sync_retry_timer(bool(state.get("retry_needed")) and not _paused(state))
     return state
 
 
@@ -57,6 +58,7 @@ def tick(
                 detail="Updates are paused.",
             )
         if retry and not state.get("retry_needed") and state.get("phase") != "waiting":
+            timer.sync_retry_timer(False)
             return state
         if state.get("phase") == "waiting" and state.get("approved_at"):
             return _continue_waiting(cfg, state, dry_run=dry_run, runner=runner)

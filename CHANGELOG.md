@@ -14,3 +14,7 @@ First version of Omarchy Safe Update.
 - Documentation in `docs/`, plus security, contributing, and repository templates.
 - Firmware stays a separate Omarchy step. Metered checks accept ordinary `nmcli` output. Cancel, pause, category updates, and config restore fail closed instead of reporting a false success.
 - Accessibility look settings are optional. The default palette follows the Omarchy theme. Colorblind-safe blue/orange/gray, labels, shapes, contrast, larger text, plain notifications, and reduced motion can be toggled.
+- The bar widget uses WidgetButton properties that current Omarchy actually exposes. Larger text sets `fontSize`, and high contrast draws a bold label beside the button.
+- The installer rescans the Omarchy plugin registry, retries enable, and reports a widget enable failure instead of hiding it.
+- The retry timer starts only while a check or install is waiting to be tried again.
+- The installer adds a user-level app menu entry with its own icon. It opens a terminal status view with check, update now, and settings. The uninstaller removes that entry.

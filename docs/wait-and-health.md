@@ -26,7 +26,7 @@ If `wait.enabled` is `false`, battery, metered, fullscreen, idle, and process wa
 | Idle time | `0` (off) | If you set minutes, waits until the computer has been idle that long. |
 | Process list | empty | Waits while any listed process name is running. |
 
-When a wait is active, the bar turns orange and the label says **Waiting**. The detail line lists the reasons. A retry timer tries again later.
+When a wait is active, the bar turns orange and the label says **Waiting**. The detail line lists the reasons. The retry timer starts only then, and it stops again when nothing is waiting. A normal notify-only check does not keep a retry timer running.
 
 ## Health checks
 

@@ -13,6 +13,8 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-safe-update"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-safe-update"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-safe-update"
 PLUGIN_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/io.github.il00k.safe-update"
+DESKTOP_FILE="${XDG_DATA_HOME:-$HOME/.local/share}/applications/omarchy-safe-update.desktop"
+ICON_FILE="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/omarchy-safe-update.svg"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 HELPER="/usr/local/libexec/omarchy-safe-update-download"
 SUDOERS="/etc/sudoers.d/omarchy-safe-update-download"
@@ -57,6 +59,21 @@ if [[ -d $PLUGIN_DIR && -f $PLUGIN_DIR/.osu-owned ]]; then
   fi
 elif [[ -e $PLUGIN_DIR ]]; then
   LEFTOVER+=("$PLUGIN_DIR")
+fi
+
+if [[ -f $DESKTOP_FILE ]] && grep -q "X-Omarchy-Safe-Update=true" "$DESKTOP_FILE"; then
+  rm -f -- "$DESKTOP_FILE"
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$(dirname "$DESKTOP_FILE")" >/dev/null 2>&1 || true
+  fi
+elif [[ -e $DESKTOP_FILE ]]; then
+  LEFTOVER+=("$DESKTOP_FILE")
+fi
+
+if [[ -f $ICON_FILE ]] && grep -q "Omarchy Safe Update" "$ICON_FILE"; then
+  rm -f -- "$ICON_FILE"
+elif [[ -e $ICON_FILE ]]; then
+  LEFTOVER+=("$ICON_FILE")
 fi
 
 if [[ -d $PREFIX && -f $PREFIX/.osu-owned ]]; then

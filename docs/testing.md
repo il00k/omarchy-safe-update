@@ -20,7 +20,7 @@ The tests:
 - use a temporary home folder
 - mock `checkupdates`, AUR, mise, and related commands
 - mock `omarchy update` so nothing is installed
-- cover config defaults, waits, restore, timers, install, and uninstall
+- cover config defaults, waits, restore, timers, install, uninstall, and the bar widget's QML properties
 - include dry-run paths
 
 CI also runs CodeQL, zizmor, actionlint, Semgrep, and dependency review.

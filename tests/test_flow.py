@@ -118,6 +118,17 @@ class FlowTests(unittest.TestCase):
             self.assertTrue(state["retry_needed"])
             self.assertEqual(state["label"], "Waiting")
 
+    def test_notify_check_does_not_leave_a_retry_pending(self) -> None:
+        with TempHome() as env:
+            checker = env.root / "checkupdates"
+            checker.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            checker.chmod(0o755)
+            os.environ["OSU_CHECKUPDATES"] = str(checker)
+            state = check_now(load(), dry_run=True)
+            self.assertFalse(state["retry_needed"])
+            idle = tick(load(), retry=True, dry_run=True)
+            self.assertFalse(idle.get("retry_needed"))
+
     def test_helper_status_does_not_print_override_path(self) -> None:
         with TempHome() as env:
             helper = env.root / "secret-helper-path"

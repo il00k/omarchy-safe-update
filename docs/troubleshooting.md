@@ -4,9 +4,20 @@
 
 The installer puts the command in `~/.local/bin`. Open a new terminal, or add that folder to your path, then run `omarchy-safe-update status`.
 
+## The app is missing from the app menu
+
+The installer adds `~/.local/share/applications/omarchy-safe-update.desktop`. Open a new app menu, or log out and back in. You can also run `omarchy-safe-update menu`.
+
 ## The bar icon is missing
 
-On current Omarchy, log out and back in, or restart the shell, after install. Confirm the plugin folder exists:
+On current Omarchy, the installer rescans plugins and enables the widget. If install says the bar widget was not enabled, run:
+
+```bash
+omarchy-shell shell rescanPlugins
+omarchy plugin enable io.github.il00k.safe-update
+```
+
+If the icon is still missing, log out and back in, or restart the shell. Confirm the plugin folder exists:
 
 `~/.config/omarchy/plugins/io.github.il00k.safe-update`
 

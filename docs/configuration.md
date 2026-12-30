@@ -30,7 +30,7 @@ mode = "notify"
 | --- | --- | --- |
 | `on_calendar` | `"*-*-* 09:00:00"` | When the daily check runs. This is a systemd calendar time. |
 | `randomized_delay` | `"15m"` | Extra random wait after that time, so many computers do not check at once. |
-| `retry_minutes` | `15` | How soon a blocked check or waiting install is tried again. Must be 5 to 180. |
+| `retry_minutes` | `15` | How soon a blocked check or waiting install is tried again. The retry timer stays off until a run is actually deferred. Must be 5 to 180. |
 | `check` | `"daily"` | Present for readability. The timer uses `on_calendar`. |
 | `install_window` | `"anytime"` | Reserved. This version does not auto-install in a window. |
 | `install_days` | `["sun"]` | Reserved. Not used while installs wait for approval. |

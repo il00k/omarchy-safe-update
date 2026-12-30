@@ -27,6 +27,8 @@ The installer:
 - does not use root
 - does not download anything
 - does not install the optional download helper
+- rescans the Omarchy plugin list and enables the bar widget, and prints the error if that fails
+- adds **Omarchy Safe Update** to the app menu, with its own icon
 
 After install, make sure `~/.local/bin` is on your path, then:
 
@@ -36,6 +38,8 @@ omarchy-safe-update check
 ```
 
 On current Omarchy, a **Safe Update** icon appears on the bar. See [Bar icon](bar-icon.md).
+
+You can also open **Omarchy Safe Update** from the app menu (Super+Space). It shows the current status and offers Check now, Update now, and Settings.
 
 If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
 
@@ -107,7 +111,7 @@ From the cloned repository:
 ./uninstall.sh
 ```
 
-The uninstaller removes the program, timers, and bar plugin when they belong to this app. It also tries to remove the optional helper. If a helper or sudoers file is still present, it tells you the exact command to remove it.
+The uninstaller removes the program, timers, bar plugin, and app menu entry when they belong to this app. It also tries to remove the optional helper. If a helper or sudoers file is still present, it tells you the exact command to remove it.
 
 Your config and history are kept unless you delete them:
 
