@@ -4,6 +4,22 @@ A careful updater for Omarchy. It checks for updates in the background, tells yo
 
 Out of the box it is **notify-only**. It does not install anything until you say so.
 
+## Documentation
+
+Full guides live in [`docs/`](docs/README.md). The GitHub Wiki mirrors the same pages.
+
+- [Getting started](docs/getting-started.md) — install, first check, approving an update, uninstall
+- [Configuration](docs/configuration.md) — every setting, its default, and an example
+- [Profiles](docs/profiles.md) — single laptop, developer, multi-machine, gamer
+- [Wait-while conditions and health checks](docs/wait-and-health.md)
+- [Bar icon](docs/bar-icon.md) — what blue, orange, and gray mean
+- [Rollback and recovery](docs/rollback.md)
+- [Security model](docs/security-model.md)
+- [Troubleshooting and FAQ](docs/troubleshooting.md)
+- [Architecture overview](docs/architecture.md)
+- [Testing guide](docs/testing.md) — unit tests and the real-laptop checklist
+- [Changelog](CHANGELOG.md)
+
 ## What you need
 
 - Omarchy

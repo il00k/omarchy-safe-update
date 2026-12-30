@@ -15,6 +15,10 @@ GitHub Dependabot opens the dependency pull requests from [`.github/dependabot.y
 
 Keep every GitHub Actions `uses:` value on a full commit SHA, and keep the version comment beside that SHA.
 
+## Documentation
+
+User and contributor guides are in [`docs/`](docs/README.md). Keep those pages in plain language when you change behavior.
+
 ## Security
 
 Do not open a public issue for a vulnerability. Use GitHub private vulnerability reporting, as described in [SECURITY.md](SECURITY.md).
