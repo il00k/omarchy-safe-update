@@ -65,18 +65,23 @@ def anchor_path() -> str:
     return os.path.join(state, "omarchy-safe-update", "help-anchor.json")
 
 
-def save_anchor(x: int, y: int) -> None:
+def save_anchor(x: int, y: int, session: int | None = None) -> None:
     path = anchor_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    payload = {"x": x, "y": y}
+    if session is not None:
+        payload["session"] = session
     with open(path, "w", encoding="utf-8") as handle:
-        json.dump({"x": x, "y": y}, handle)
+        json.dump(payload, handle)
 
 
-def load_anchor() -> tuple[int, int] | None:
+def load_anchor(session: int | None = None) -> tuple[int, int] | None:
     path = anchor_path()
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
+        if session is not None and data.get("session") != session:
+            return None
         return pixel(data["x"]), pixel(data["y"])
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
         return None
@@ -125,7 +130,7 @@ def main(argv: list[str]) -> int:
     mode = argv[3] if len(argv) >= 4 else "grow"
     session = pixel(argv[4]) if len(argv) == 5 else None
     if not session_matches(session):
-        return 0
+        return 3
     window_info = find_window(clients())
     if not window_info:
         sys.stderr.write("Could not find the Safe Update window to resize it.\n")
@@ -136,16 +141,16 @@ def main(argv: list[str]) -> int:
     keep_y = pixel(window_info["at"][1])
     if mode == "help-start":
         clear_anchor()
-        save_anchor(keep_x, keep_y)
+        save_anchor(keep_x, keep_y, session)
         mode = "help"
     elif mode == "help":
-        saved = load_anchor()
+        saved = load_anchor(session)
         if saved is None:
-            save_anchor(keep_x, keep_y)
+            save_anchor(keep_x, keep_y, session)
         else:
             keep_x, keep_y = saved
     elif mode == "restore":
-        saved = load_anchor()
+        saved = load_anchor(session)
         if saved is not None:
             keep_x, keep_y = saved
     monitors = json.loads(subprocess.check_output(["hyprctl", "monitors", "-j"]))
@@ -158,7 +163,7 @@ def main(argv: list[str]) -> int:
         work_bottom = pixel(monitor["y"]) + logical_h - pixel(reserved[3])
         height = min(height, max(1, work_bottom - keep_y))
     if not session_matches(session):
-        return 0
+        return 3
     resized = dispatch(
         'hl.dsp.window.resize({ window = "%s", x = %d, y = %d })' % (window, width, height),
         ["resizewindowpixel", "exact %d %d,address:%s" % (width, height, address)],
@@ -182,7 +187,7 @@ def main(argv: list[str]) -> int:
         next_x, next_y = place(keep_x, keep_y, current_w, current_h, monitor)
     if (next_x, next_y) != (current_x, current_y):
         if not session_matches(session):
-            return 0
+            return 3
         moved = dispatch(
             'hl.dsp.window.move({ window = "%s", x = %d, y = %d })' % (window, next_x, next_y),
             ["movewindowpixel", "exact %d %d,address:%s" % (next_x, next_y, address)],

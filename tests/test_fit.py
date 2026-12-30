@@ -364,6 +364,63 @@ class FitWindowTests(unittest.TestCase):
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["window"]["at"], [200, 160])
 
+    def test_help_ignores_an_anchor_from_another_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            hyprctl = bindir / "hyprctl"
+            hyprctl.write_text(FAKE_HYPRCTL, encoding="utf-8")
+            hyprctl.chmod(hyprctl.stat().st_mode | stat.S_IEXEC)
+            state_path = Path(tmp) / "state.json"
+            state_home = Path(tmp) / "state"
+            anchor_dir = state_home / "omarchy-safe-update"
+            anchor_dir.mkdir(parents=True)
+            (anchor_dir / "help-anchor.json").write_text(json.dumps({"x": 10, "y": 40, "session": 1}), encoding="utf-8")
+            (anchor_dir / "fit-session").write_text("2", encoding="utf-8")
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "window": {
+                            "title": "Omarchy Safe Update",
+                            "address": "0xabc",
+                            "monitor": 0,
+                            "at": [200, 160],
+                            "size": [920, 500],
+                        },
+                        "monitor": {
+                            "id": 0,
+                            "x": 0,
+                            "y": 0,
+                            "width": 1366,
+                            "height": 768,
+                            "scale": 1,
+                            "transform": 0,
+                            "reserved": [0, 20, 0, 0],
+                        },
+                        "resize_to": [920, 500],
+                        "dispatches": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+            env["OSU_FIT_STATE"] = str(state_path)
+            env["XDG_STATE_HOME"] = str(state_home)
+            result = subprocess.run(
+                [sys.executable, str(FIT), "920", "500", "help", "2"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["window"]["at"], [200, 160])
+            anchor = json.loads((anchor_dir / "help-anchor.json").read_text(encoding="utf-8"))
+            self.assertEqual(anchor["session"], 2)
+            self.assertEqual(anchor["y"], 160)
+
     def test_stale_fit_session_does_not_move_the_window(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bindir = Path(tmp) / "bin"
@@ -418,7 +475,7 @@ class FitWindowTests(unittest.TestCase):
                 text=True,
                 env=env,
             )
-            self.assertEqual(stale.returncode, 0, stale.stderr)
+            self.assertEqual(stale.returncode, 3, stale.stderr)
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["window"]["at"], [200, 160])
             self.assertEqual(state["window"]["size"], [920, 500])

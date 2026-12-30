@@ -213,6 +213,8 @@ class QmlApiTests(unittest.TestCase):
         self.assertIn("fittingMode === \"restore\"", source)
         self.assertIn("bumpFitSession", source)
         self.assertIn("sessionPending", source)
+        self.assertIn("finishSessionWrite", source)
+        self.assertIn("exitCode === 3", source)
         self.assertIn("fittingSession !== root.fitSession", source)
         self.assertIn("help-start", source)
         self.assertIn("if (!root.popupOpen)", source)

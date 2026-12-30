@@ -47,8 +47,35 @@ BarWidget {
   }
 
   function writeFitSession() {
+    root.sessionInFlight = true
     sessionProcess.command = ["python3", root.fitHelperPath(), "session", String(root.fitSession)]
     sessionProcess.running = true
+  }
+
+  function finishSessionWrite(exitCode) {
+    if (!root.sessionInFlight)
+      return
+    root.sessionInFlight = false
+    if (root.sessionQueued) {
+      root.sessionQueued = false
+      root.writeFitSession()
+      return
+    }
+    if (exitCode !== 0) {
+      if (root.sessionAttempts < 4) {
+        root.sessionAttempts += 1
+        Qt.callLater(root.writeFitSession)
+        return
+      }
+      root.sessionPending = false
+      if (root.actionNote === "")
+        root.actionNote = "Could not resize the Safe Update window."
+      return
+    }
+    root.sessionAttempts = 0
+    root.sessionPending = false
+    if (root.popupOpen)
+      Qt.callLater(root.fitWindow)
   }
 
   function takePopupFocus() {
@@ -143,6 +170,8 @@ BarWidget {
   property int fittingSession: 0
   property bool sessionPending: false
   property bool sessionQueued: false
+  property bool sessionInFlight: false
+  property int sessionAttempts: 0
 
   function fitWindow() {
     if (!root.popupOpen)
@@ -269,6 +298,16 @@ BarWidget {
         root.fittedHeight = 0
         root.fitPending = false
         root.fitAttempts = 0
+        return
+      }
+      if (exitCode === 3) {
+        root.fittedHeight = 0
+        if (root.fittingSession === root.fitSession) {
+          root.sessionPending = true
+          root.writeFitSession()
+        } else if (root.popupOpen) {
+          Qt.callLater(root.fitWindow)
+        }
         return
       }
       if (exitCode === 0) {
@@ -692,15 +731,18 @@ BarWidget {
 
   Process {
     id: sessionProcess
-    onExited: {
-      if (root.sessionQueued) {
-        root.sessionQueued = false
-        root.writeFitSession()
+    onExited: function(exitCode) {
+      root.finishSessionWrite(exitCode)
+    }
+    onRunningChanged: {
+      if (sessionProcess.running)
         return
-      }
-      root.sessionPending = false
-      if (root.popupOpen)
-        Qt.callLater(root.fitWindow)
+      Qt.callLater(function() {
+        if (sessionProcess.running)
+          return
+        if (root.sessionInFlight)
+          root.finishSessionWrite(1)
+      })
     }
   }
 
