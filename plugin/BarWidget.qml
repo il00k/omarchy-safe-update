@@ -24,6 +24,9 @@ BarWidget {
   property bool settingsOpen: false
   property bool helpOpen: false
   property string actionNote: ""
+  property string actionNoteKind: ""
+  property string actionNoteView: ""
+  property bool actionNoteSeen: true
 
   function close() {
     root.popupOpen = false
@@ -89,8 +92,7 @@ BarWidget {
         return
       }
       root.sessionPending = false
-      if (root.actionNote === "")
-        root.actionNote = "Could not resize the Safe Update window."
+      root.noteResizeFailure("")
       return
     }
     root.sessionAttempts = 0
@@ -179,14 +181,60 @@ BarWidget {
     return Qt.lighter(text, 1.18)
   }
 
+  function currentView() {
+    if (root.helpOpen)
+      return "help"
+    if (root.settingsOpen)
+      return "settings"
+    return "status"
+  }
+
+  // kind is settings, resize, check or approve. A settings result shows on
+  // every view and stays until it has been on screen; other notes show only
+  // on the view where they happened.
+  function setActionNote(text, kind) {
+    if (kind !== "settings" && root.actionNoteKind === "settings" && root.actionNote !== "" && !root.actionNoteSeen)
+      return
+    root.actionNote = text
+    root.actionNoteKind = kind
+    root.actionNoteView = root.currentView()
+    root.actionNoteSeen = root.popupOpen
+  }
+
+  function clearActionNote(kind) {
+    if (root.actionNoteKind !== kind)
+      return
+    root.actionNote = ""
+    root.actionNoteKind = ""
+  }
+
+  function noteResizeFailure(text) {
+    if (text !== "") {
+      root.setActionNote(text, "resize")
+    } else if (root.actionNoteKind === "resize" && root.actionNote !== "") {
+      root.actionNoteView = root.currentView()
+      root.actionNoteSeen = root.popupOpen
+    } else {
+      root.setActionNote("Could not resize the Safe Update window.", "resize")
+    }
+  }
+
+  function markActionNoteSeen() {
+    if (root.popupOpen && root.showActionNote())
+      root.actionNoteSeen = true
+  }
+
+  function leaveView() {
+    if (root.actionNoteKind === "settings" && root.actionNoteSeen)
+      root.clearActionNote("settings")
+  }
+
   function showActionNote() {
     if (root.actionNote === "")
       return false
-    if (root.actionNote === "Settings saved." || root.actionNote === "Settings were not saved.")
-      return root.settingsOpen
-    if (root.helpOpen || root.settingsOpen)
-      return false
-    return true
+    if (root.actionNoteKind === "settings")
+      return true
+    return root.actionNoteView === root.currentView()
   }
 
   function secondaryTextColor() {
@@ -384,7 +432,7 @@ BarWidget {
     stderr: StdioCollector {
       onStreamFinished: {
         if (text.trim())
-          root.actionNote = text.trim()
+          root.noteResizeFailure(text.trim())
       }
     }
     onExited: function(exitCode) {
@@ -418,8 +466,7 @@ BarWidget {
       if (exitCode === 0) {
         root.fittedHeight = root.fittingHeight
         root.fitAttempts = 0
-        if (root.actionNote.indexOf("Could not resize") === 0 || root.actionNote.indexOf("Could not find the Safe Update") === 0)
-          root.actionNote = ""
+        root.clearActionNote("resize")
         if (root.fittingMode === "help-start" || root.fittingMode === "help")
           root.helpAnchorSaved = true
         if (root.fittingMode === "restore")
@@ -428,8 +475,7 @@ BarWidget {
           root.revealSettings()
       } else {
         root.fittedHeight = 0
-        if (root.actionNote === "")
-          root.actionNote = "Could not resize the Safe Update window."
+        root.noteResizeFailure("")
         if (root.fitAttempts < 4) {
           root.fitAttempts += 1
           Qt.callLater(root.fitWindow)
@@ -457,6 +503,7 @@ BarWidget {
       root.helpAnchorSaved = false
       root.bumpFitSession()
       root.takePopupFocus()
+      root.markActionNoteSeen()
     }
   }
 
@@ -812,7 +859,7 @@ BarWidget {
     if (!root.saveInFlight)
       return
     root.saveInFlight = false
-    root.actionNote = exitCode === 0 ? "Settings saved." : "Settings were not saved."
+    root.setActionNote(exitCode === 0 ? "Settings saved." : "Settings were not saved.", "settings")
     if (exitCode !== 0 || root.saveQueue.length === 0)
       root.draftSchedule = ""
     root.refresh()
@@ -910,7 +957,7 @@ BarWidget {
     id: checkProcess
     command: ["omarchy-safe-update", "check"]
     onExited: {
-      root.actionNote = "Check finished."
+      root.setActionNote("Check finished.", "check")
       root.checkAwaitingStatus = true
       root.refresh()
     }
@@ -938,9 +985,9 @@ BarWidget {
     command: ["omarchy-safe-update", "approve-terminal"]
     onExited: function(exitCode) {
       if (exitCode === 0)
-        root.actionNote = "A terminal opened for the update. Type your password there if Omarchy asks."
+        root.setActionNote("A terminal opened for the update. Type your password there if Omarchy asks.", "approve")
       else
-        root.actionNote = "Could not open a terminal for the update. Run: omarchy-safe-update approve"
+        root.setActionNote("Could not open a terminal for the update. Run: omarchy-safe-update approve", "approve")
     }
   }
 
@@ -1381,7 +1428,7 @@ BarWidget {
           alignLeft: true
           label: "Check"
           onClicked: {
-            root.actionNote = "Checking…"
+            root.setActionNote("Checking…", "check")
             root.checkRunning = true
             root.checkAwaitingStatus = false
             checkProcess.running = true
@@ -1397,8 +1444,7 @@ BarWidget {
             root.settingsOpen = false
             root.helpOpen = false
             root.confirming = true
-            if (root.actionNote === "Settings saved." || root.actionNote === "Settings were not saved.")
-              root.actionNote = ""
+            root.leaveView()
           }
         }
         Rectangle {
@@ -1415,8 +1461,7 @@ BarWidget {
             root.confirming = false
             root.helpOpen = false
             root.settingsOpen = !root.settingsOpen
-            if (root.actionNote === "Settings saved." || root.actionNote === "Settings were not saved.")
-              root.actionNote = ""
+            root.leaveView()
           }
         }
         ActionButton {
@@ -1428,8 +1473,7 @@ BarWidget {
             root.confirming = false
             root.settingsOpen = false
             root.helpOpen = !root.helpOpen
-            if (root.actionNote === "Settings saved." || root.actionNote === "Settings were not saved.")
-              root.actionNote = ""
+            root.leaveView()
           }
         }
         Rectangle {

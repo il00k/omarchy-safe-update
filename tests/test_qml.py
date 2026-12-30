@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -145,6 +148,60 @@ def unknown_widget_button_properties(source: str) -> list[str]:
         if root not in WIDGET_BUTTON_API and root not in ITEM_API:
             unknown.append(name)
     return unknown
+
+
+NOTE_FUNCTIONS = (
+    "currentView",
+    "setActionNote",
+    "clearActionNote",
+    "noteResizeFailure",
+    "markActionNoteSeen",
+    "leaveView",
+    "showActionNote",
+    "finishSave",
+)
+
+
+def qml_function(source: str, name: str) -> str:
+    start = source.index("  function %s(" % name)
+    depth = 0
+    for index in range(source.index("{", start), len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : index + 1]
+    raise AssertionError("unterminated function " + name)
+
+
+def run_note_scenario(steps: str) -> dict:
+    """Run the widget's real note functions under node with a stub root."""
+    source = WIDGET.read_text(encoding="utf-8")
+    functions = "\n".join(qml_function(source, name) for name in NOTE_FUNCTIONS)
+    binds = "\n".join("root.%s = %s;" % (name, name) for name in NOTE_FUNCTIONS)
+    script = """
+const Qt = { callLater: function() {} };
+const root = {
+  popupOpen: true, settingsOpen: false, helpOpen: false,
+  actionNote: "", actionNoteKind: "", actionNoteView: "", actionNoteSeen: true,
+  saveInFlight: false, saveQueue: [], draftSchedule: "",
+  refresh: function() {}, pumpSave: function() {},
+};
+%s
+%s
+function go(view) {
+  root.settingsOpen = view === "settings";
+  root.helpOpen = view === "help";
+  root.leaveView();
+}
+function shown() { return root.showActionNote() ? root.actionNote : ""; }
+const out = {};
+%s
+process.stdout.write(JSON.stringify(out));
+""" % (functions, binds, steps)
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
 
 
 class QmlApiTests(unittest.TestCase):
@@ -311,6 +368,82 @@ class QmlApiTests(unittest.TestCase):
         self.assertIn("progressRow.stacked", source)
         self.assertIn("width: Math.min(implicitWidth, progressRow.width)", source)
         self.assertIn("id: stateLabelText", source)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_settings_result_finished_after_leaving_settings_stays_until_seen(self) -> None:
+        out = run_note_scenario("""
+go("settings");
+root.saveInFlight = true;
+go("status");
+root.finishSave(1);
+out.status = shown();
+go("help");
+out.helpAfterSeen = shown();
+
+go("settings");
+root.saveInFlight = true;
+root.popupOpen = false;
+root.settingsOpen = false;
+root.finishSave(1);
+root.setActionNote("Check finished.", "check");
+out.keptOverCheck = root.actionNote;
+go("help");
+out.keptBeforeSeen = root.actionNote;
+root.helpOpen = false;
+root.popupOpen = true;
+root.markActionNoteSeen();
+out.reopened = shown();
+go("settings");
+out.afterSeenNav = shown();
+""")
+        self.assertEqual(out["status"], "Settings were not saved.")
+        self.assertEqual(out["helpAfterSeen"], "")
+        self.assertEqual(out["keptOverCheck"], "Settings were not saved.")
+        self.assertEqual(out["keptBeforeSeen"], "Settings were not saved.")
+        self.assertEqual(out["reopened"], "Settings were not saved.")
+        self.assertEqual(out["afterSeenNav"], "")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_resize_errors_and_check_feedback_show_on_their_view(self) -> None:
+        out = run_note_scenario("""
+go("settings");
+root.noteResizeFailure("");
+out.settingsResize = shown();
+root.clearActionNote("resize");
+
+go("help");
+root.noteResizeFailure("Could not find the Safe Update window to resize it.");
+root.noteResizeFailure("");
+out.helpResize = shown();
+
+go("status");
+root.noteResizeFailure("");
+out.statusKeepsHelperText = root.actionNote;
+go("settings");
+root.noteResizeFailure("");
+out.retagged = shown();
+root.clearActionNote("resize");
+
+root.setActionNote("Checking\u2026", "check");
+out.checking = shown();
+go("help");
+out.checkingOnOtherView = shown();
+root.setActionNote("Check finished.", "check");
+out.finished = shown();
+
+go("status");
+root.setActionNote("A terminal opened for the update. Type your password there if Omarchy asks.", "approve");
+go("settings");
+out.approveOnSettings = shown();
+""")
+        self.assertEqual(out["settingsResize"], "Could not resize the Safe Update window.")
+        self.assertEqual(out["helpResize"], "Could not find the Safe Update window to resize it.")
+        self.assertEqual(out["statusKeepsHelperText"], "Could not find the Safe Update window to resize it.")
+        self.assertEqual(out["retagged"], "Could not find the Safe Update window to resize it.")
+        self.assertEqual(out["checking"], "Checking\u2026")
+        self.assertEqual(out["checkingOnOtherView"], "")
+        self.assertEqual(out["finished"], "Check finished.")
+        self.assertEqual(out["approveOnSettings"], "")
 
     def test_lint_rejects_commons_without_namespace_import(self) -> None:
         broken = """
