@@ -171,13 +171,6 @@ required = true
 
 Port checks may only target this computer (`127.0.0.1`, `::1`, or `localhost`). If `required` is false and the check was already failing before the update, a later failure is skipped.
 
-## `[omakeel]`
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `enabled` | `true` | If OmaKeel is installed, scan before install. Missing OmaKeel is not an error. |
-| `block_on_urgent` | `true` | Stop the install when OmaKeel reports urgent findings. You can approve again after you review them. |
-
 ## `[notifications]`
 
 | Setting | Default | What it does |

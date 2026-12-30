@@ -16,7 +16,7 @@ timer / bar / CLI
    lib/osu/flow.py     check → optional download → approve → wait → backup → omarchy update → health
         │
         ├── check.py, conditions.py, download.py, helper.py
-        ├── backup.py, snapshot.py, omakeel.py, health.py
+        ├── backup.py, snapshot.py, health.py
         └── state.py, notify.py, timer.py
 ```
 
@@ -48,10 +48,9 @@ Install copies `lib/osu` into `~/.local/share/omarchy-safe-update` and links `~/
 3. Snapshot support is checked when required.
 4. Health baseline is recorded for optional checks.
 5. `~/.config` is backed up.
-6. Optional OmaKeel scan may block on urgent findings.
-7. `omarchy update` runs with no timeout, so a started update is never killed.
-8. Enabled Flatpak, Snap, plugin, and theme updates run after Omarchy succeeds.
-9. Health checks run. Failure points at snapshot rollback and config restore.
+6. `omarchy update` runs with no timeout, so a started update is never killed.
+7. Enabled Flatpak, Snap, plugin, and theme updates run after Omarchy succeeds.
+8. Health checks run. Failure points at snapshot rollback and config restore.
 
 `omarchy_update_argv()` returns `["omarchy", "update"]`. Tests may override that with `OSU_OMARCHY_UPDATE`.
 

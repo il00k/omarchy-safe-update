@@ -9,7 +9,7 @@ First version of Omarchy Safe Update.
 - Installs only after approval, through Omarchy's own `omarchy update`.
 - Wait-while conditions, quiet hours, `~/.config` backup, health checks, and rollback guidance.
 - Optional argument-less download helper with a private scratch database.
-- Optional OmaKeel scan before install.
+- Optional security-plugin hook, including OmaKeel, is planned after v1. It is not part of this version.
 - Profiles for a single laptop, developer, gamer, and multi-machine note.
 - Documentation in `docs/`, plus security, contributing, and repository templates.
 - Firmware stays a separate Omarchy step. Metered checks accept ordinary `nmcli` output. Cancel, pause, category updates, and config restore fail closed instead of reporting a false success.

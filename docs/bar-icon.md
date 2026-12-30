@@ -29,7 +29,6 @@ Shapes are on by default. You can turn labels, shapes, high contrast, larger tex
 | Paused | Idle | Checks and installs are paused. |
 | Check failed | Attention | A check tool could not run. |
 | Stopped | Attention | Snapshot support or the config backup was missing, so install did not start. |
-| Review security | Attention | OmaKeel found urgent findings. Review them, then approve again. |
 | Failed | Attention | `omarchy update` did not finish cleanly. |
 | Needs attention | Attention | Health checks failed after the update. Rollback is available. |
 

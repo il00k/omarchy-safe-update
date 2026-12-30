@@ -55,10 +55,6 @@ A sudoers line, if you add one, may grant passwordless access only to that helpe
 - Config backups skip unsafe archive paths and stay readable only by your user.
 - The config file is refused if it is a symlink.
 
-## OmaKeel
-
-If OmaKeel is installed and `omakeel.enabled` is true, a scan runs before install. Urgent findings can block the install until you review them. Missing OmaKeel is not an error.
-
 ## Health checks
 
 Health checks only read status. They never stop or restart services. Port checks may only target this computer.

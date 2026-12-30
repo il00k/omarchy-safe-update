@@ -50,10 +50,6 @@ shell = true
 retry_seconds = 120
 checks = []
 
-[omakeel]
-enabled = true
-block_on_urgent = true
-
 [notifications]
 desktop = true
 

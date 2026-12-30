@@ -67,7 +67,6 @@ def default_state() -> dict[str, Any]:
         "last_result": "",
         "backup_id": "",
         "health": [],
-        "omakeel": {},
         "news": [],
         "seen_news": [],
         "cancel_requested": False,

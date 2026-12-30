@@ -6,7 +6,7 @@ import os
 from datetime import timedelta
 from typing import Any, Callable
 
-from osu import backup, check, conditions, download, health, notify, omakeel, snapshot
+from osu import backup, check, conditions, download, health, notify, snapshot
 from osu.paths import cancel_flag, ensure_private_dir, state_dir
 from osu.risk import classify
 from osu.runner import Result, run, run_passthrough, which
@@ -408,19 +408,6 @@ def _install(
 
     if _cancel_requested():
         return _cancelled_before_install(state)
-
-    keel = omakeel.pre_update_check(cfg, runner)
-    state["omakeel"] = keel
-    if keel.get("blocked"):
-        notify.send(cfg, "Update stopped", keel["detail"], event="ready", runner=runner)
-        return _set(
-            state,
-            phase="ready",
-            color="orange",
-            label="Review security",
-            detail=keel["detail"] + " Approve again after you have reviewed OmaKeel.",
-            approved_at="",
-        )
 
     _set(
         state,

@@ -64,10 +64,6 @@ DEFAULTS: dict[str, Any] = {
         "retry_seconds": 120,
         "checks": [],
     },
-    "omakeel": {
-        "enabled": True,
-        "block_on_urgent": True,
-    },
     "notifications": {
         "desktop": True,
     },
@@ -244,12 +240,6 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
             )
     health["checks"] = parsed_checks
 
-    cfg["omakeel"]["enabled"] = _as_bool(
-        cfg["omakeel"].get("enabled", True), "omakeel.enabled"
-    )
-    cfg["omakeel"]["block_on_urgent"] = _as_bool(
-        cfg["omakeel"].get("block_on_urgent", True), "omakeel.block_on_urgent"
-    )
     cfg["notifications"]["desktop"] = _as_bool(
         cfg["notifications"].get("desktop", True), "notifications.desktop"
     )

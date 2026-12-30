@@ -19,6 +19,7 @@ Full guides live in [`docs/`](docs/README.md). The GitHub Wiki mirrors the same 
 - [Architecture overview](docs/architecture.md)
 - [Testing guide](docs/testing.md) — unit tests and the real-laptop checklist
 - [Changelog](CHANGELOG.md)
+- [Roadmap](docs/ROADMAP.md) — optional security-plugin hook, including OmaKeel, is planned after v1
 
 ## What you need
 

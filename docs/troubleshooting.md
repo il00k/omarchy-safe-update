@@ -44,8 +44,6 @@ Approval can wait for the same conditions. Status will say **Waiting**. If appro
 
 If AUR or mise updates are waiting and you turned that category off, install stays blocked until you turn it back on.
 
-If OmaKeel found urgent findings, review them, then approve again.
-
 ## Password prompt never appears in the background
 
 That is intentional. Background jobs never prompt. Approve from a terminal, then type your password in Omarchy's window.

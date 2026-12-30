@@ -18,6 +18,7 @@ These pages are written in plain language. The GitHub Wiki mirrors the same page
 - [Architecture overview](architecture.md)
 - [Testing guide](testing.md) — unit tests and the real-laptop checklist
 - [Branch protection notes](BRANCH_PROTECTION.md)
+- [Roadmap](ROADMAP.md)
 
 ## Also in the repository
 
