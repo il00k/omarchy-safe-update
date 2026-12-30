@@ -108,6 +108,7 @@ BarWidget {
 
   property int fittedHeight: 0
   property int pendingHeight: 0
+  property int fittingHeight: 0
   property int fitAttempts: 0
   property bool fitPending: false
 
@@ -123,6 +124,7 @@ BarWidget {
     if (wanted === root.fittedHeight && !root.fitPending)
       return
     root.pendingHeight = wanted
+    root.fittingHeight = wanted
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
     fitProcess.command = ["python3", root.fitHelperPath(), String(width), String(wanted)]
     fitProcess.running = true
@@ -155,8 +157,14 @@ BarWidget {
       }
     }
     onExited: function(exitCode) {
+      if (!root.popupOpen) {
+        root.fittedHeight = 0
+        root.fitPending = false
+        root.fitAttempts = 0
+        return
+      }
       if (exitCode === 0) {
-        root.fittedHeight = root.pendingHeight
+        root.fittedHeight = root.fittingHeight
         root.fitAttempts = 0
         if (root.actionNote.indexOf("Could not resize") === 0 || root.actionNote.indexOf("Could not find the Safe Update") === 0)
           root.actionNote = ""
@@ -166,13 +174,13 @@ BarWidget {
         root.fittedHeight = 0
         if (root.actionNote === "")
           root.actionNote = "Could not resize the Safe Update window."
-        if (root.popupOpen && root.fitAttempts < 4) {
+        if (root.fitAttempts < 4) {
           root.fitAttempts += 1
           Qt.callLater(root.fitWindow)
           return
         }
       }
-      if (root.fitPending) {
+      if (root.fitPending || Math.round(statusWindow.implicitHeight) !== root.fittedHeight) {
         root.fitPending = false
         Qt.callLater(root.fitWindow)
       }
