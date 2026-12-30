@@ -8,7 +8,7 @@ Edit it with any text editor. After you change the schedule, run:
 omarchy-safe-update timer apply
 ```
 
-Unknown keys are ignored. A bad value stops the updater with a config error. The file is refused if it is a symlink.
+Unknown keys are ignored. A bad value stops the updater with a config error. The file is refused if it is a symlink. A leftover `[omakeel]` table is ignored. That hook is planned and not active in this version.
 
 Fully automatic installs are locked off in this version. `mode = "automatic"` is rejected.
 

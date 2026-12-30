@@ -36,6 +36,7 @@ Install copies `lib/osu` into `~/.local/share/omarchy-safe-update` and links `~/
 | `helpers/omarchy-safe-update-download` | Argument-less root helper with a private scratch dbpath. |
 | `lib/osu/backup.py` | `~/.config` archives and restore. |
 | `lib/osu/health.py` | Read-only post-update checks. |
+| `lib/osu/omakeel.py` | Planned OmaKeel hook. Present in the repo, not called by the v1 update flow. |
 | `lib/osu/timer.py` | systemd user units. Refuses unmanaged unit files. |
 | `plugin/` | Omarchy bar widget `io.github.il00k.safe-update`. |
 | `waybar/` | Optional Waybar module and colors. |

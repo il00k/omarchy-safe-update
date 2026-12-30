@@ -292,6 +292,8 @@ def load(path: Path | None = None) -> dict[str, Any]:
             raise ConfigError("config file must be a TOML table")
         data = loaded
     merged = _deep_merge(DEFAULTS, data)
+    # Planned hook only. v1 ignores any leftover [omakeel] table.
+    merged.pop("omakeel", None)
     return validate(merged)
 
 
