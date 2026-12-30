@@ -103,11 +103,17 @@ BarWidget {
     return 760
   }
 
+  property int fittedHeight: 0
+
   function fitWindow() {
     if (!root.popupOpen)
       return
-    var wanted = statusWindow.implicitHeight
-    Quickshell.execDetached(["hyprctl", "dispatch", "resizewindowpixel", "exact 580 " + wanted + ",title:^(Omarchy Safe Update)$"])
+    var wanted = Math.round(statusWindow.implicitHeight)
+    if (wanted === root.fittedHeight)
+      return
+    root.fittedHeight = wanted
+    var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
+    Quickshell.execDetached(["sh", "-c", "hyprctl dispatch resizewindowpixel 'exact " + width + " " + wanted + ",title:^(Omarchy Safe Update)$' && hyprctl dispatch focuswindow 'title:^(Omarchy Safe Update)$' && hyprctl dispatch centerwindow 1"])
   }
 
   onPopupOpenChanged: {

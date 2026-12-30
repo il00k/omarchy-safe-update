@@ -120,7 +120,7 @@ if end_at is None:
         stripped = line.strip()
         if stripped == begin:
             continue
-        if "hypr.omarchy-safe-update" in stripped or "omarchy-safe-update.conf" in stripped:
+        if stripped == 'require("hypr.omarchy-safe-update")' or stripped.startswith("source = ") and stripped.endswith("omarchy-safe-update.conf"):
             continue
         kept.append(line)
     path.write_text("".join(kept), encoding="utf-8")

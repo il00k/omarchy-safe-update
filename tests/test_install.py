@@ -144,7 +144,7 @@ class InstallTests(unittest.TestCase):
             hypr.mkdir(parents=True)
             main = hypr / "hyprland.lua"
             main.write_text(
-                'require("hypr.bindings")\n-- BEGIN omarchy-safe-update\nrequire("hypr.omarchy-safe-update")\nrequire("hypr.looknfeel")\n',
+                'require("hypr.bindings")\n-- keep hypr.omarchy-safe-update note\n-- BEGIN omarchy-safe-update\nrequire("hypr.omarchy-safe-update")\nrequire("hypr.looknfeel")\n',
                 encoding="utf-8",
             )
             env = os.environ.copy()
@@ -161,7 +161,8 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(uninstall.returncode, 0, uninstall.stderr + uninstall.stdout)
             leftover = main.read_text(encoding="utf-8")
             self.assertIn('require("hypr.looknfeel")', leftover)
-            self.assertNotIn("omarchy-safe-update", leftover)
+            self.assertIn("keep hypr.omarchy-safe-update note", leftover)
+            self.assertNotIn('require("hypr.omarchy-safe-update")', leftover)
 
     def test_first_install_rescans_then_enables_widget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

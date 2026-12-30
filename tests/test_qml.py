@@ -207,6 +207,9 @@ class QmlApiTests(unittest.TestCase):
         self.assertIn("0.85", source)
         self.assertIn("contentHeight: column.implicitHeight + 24", source)
         self.assertIn("columns: 2", source)
+        self.assertIn("statusWindow.width", source)
+        self.assertIn("centerwindow", source)
+        self.assertNotIn("exact 580", source)
         self.assertNotIn("status_text_labels", source)
         for glyph in ("●", "▲", "◆", "■"):
             self.assertIn(glyph, source)
