@@ -44,8 +44,12 @@ BarWidget {
     if (state === "updates") {
       var data = root.statusData || {}
       var plugins = (data.categories && data.categories.plugins) ? data.categories.plugins : []
-      if (plugins.length > 0 && (data.package_count || 0) === 0 && data.phase !== "ready" && data.phase !== "installing" && data.phase !== "health")
+      var themes = (data.categories && data.categories.themes) ? data.categories.themes : []
+      var installable = (data.package_count || 0) > 0 || data.phase === "ready" || data.phase === "installing" || data.phase === "health"
+      if (!installable && plugins.length > 0 && themes.length === 0)
         return "Plugin updates available"
+      if (!installable && themes.length > 0 && plugins.length === 0)
+        return "Theme updates available"
       return "Updates available"
     }
     if (root.statusData && root.statusData.label === "Not checked yet")
@@ -84,9 +88,26 @@ BarWidget {
       return Commons.Color.urgent
     if (state === "retry")
       return Commons.Color.warning
-    if (state === "updates")
-      return Commons.Color.accent
     return Commons.Color.accent
+  }
+
+  function headlineColor() {
+    if (root.look().high_contrast)
+      return Commons.Color.popups.text
+    return root.statusColor()
+  }
+
+  function maxWindowHeight() {
+    if (statusWindow.screen && statusWindow.screen.height > 0)
+      return Math.round(statusWindow.screen.height * 0.85)
+    return 760
+  }
+
+  function fitWindow() {
+    if (!root.popupOpen)
+      return
+    var wanted = statusWindow.implicitHeight
+    Quickshell.execDetached(["hyprctl", "dispatch", "resizewindowpixel", "exact 580 " + wanted + ",title:^(Omarchy Safe Update)$"])
   }
 
   onPopupOpenChanged: {
@@ -197,6 +218,18 @@ BarWidget {
     var data = root.statusData || {}
     var plugins = (data.categories && data.categories.plugins) ? data.categories.plugins : []
     return root.listed(plugins, "No plugin updates are listed.")
+  }
+
+  function themeLines() {
+    var data = root.statusData || {}
+    var themes = (data.categories && data.categories.themes) ? data.categories.themes : []
+    return root.listed(themes, "No theme updates are listed.")
+  }
+
+  function hasThemeUpdates() {
+    var data = root.statusData || {}
+    var themes = (data.categories && data.categories.themes) ? data.categories.themes : []
+    return themes.length > 0
   }
 
   function canApprove() {
@@ -431,7 +464,7 @@ BarWidget {
     opacity: actionEnabled ? 1 : 0.45
     color: {
       if (action.quiet)
-        return actionMouse.containsMouse && actionEnabled ? Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.08) : "transparent"
+        return actionMouse.containsMouse && actionEnabled ? Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.16) : "transparent"
       if (action.primary)
         return Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, actionMouse.containsMouse && actionEnabled ? 0.42 : 0.28)
       if (action.chosen)
@@ -449,6 +482,7 @@ BarWidget {
       font.family: Style.font.family
       font.pixelSize: root.bodySize()
       font.bold: action.primary || action.chosen
+      font.underline: action.quiet && actionMouse.containsMouse && action.actionEnabled
     }
     MouseArea {
       id: actionMouse
@@ -466,7 +500,8 @@ BarWidget {
     title: "Omarchy Safe Update"
     color: Commons.Color.popups.background
     implicitWidth: 580
-    implicitHeight: Math.min(760, Math.max(360, headerBar.implicitHeight + column.implicitHeight + footerBar.implicitHeight + 28))
+    implicitHeight: Math.min(root.maxWindowHeight(), Math.max(360, headerBar.implicitHeight + column.implicitHeight + footerBar.implicitHeight + 44))
+    onImplicitHeightChanged: root.fitWindow()
     minimumSize: Qt.size(520, 320)
     onVisibleChanged: {
       if (visible)
@@ -592,7 +627,7 @@ BarWidget {
         anchors.leftMargin: 20
         anchors.rightMargin: 20
         contentWidth: width
-        contentHeight: column.implicitHeight
+        contentHeight: column.implicitHeight + 24
         clip: true
         boundsBehavior: Flickable.StopAtBounds
 
@@ -615,7 +650,7 @@ BarWidget {
             Text {
               textFormat: Text.PlainText
               text: root.statusTitle()
-              color: Commons.Color.popups.text
+              color: root.headlineColor()
               font.family: Style.font.family
               font.pixelSize: root.look().large_text ? 22 : 20
               font.bold: true
@@ -705,6 +740,43 @@ BarWidget {
               Text {
                 textFormat: Text.PlainText
                 text: root.pluginLines()
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+            }
+          }
+
+          Rectangle {
+            visible: root.hasThemeUpdates()
+            width: parent.width
+            radius: 10
+            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.05)
+            border.width: 1
+            border.color: Commons.Color.popups.border
+            implicitHeight: themeCard.implicitHeight + 24
+            height: visible ? implicitHeight : 0
+            Column {
+              id: themeCard
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.margins: 12
+              spacing: 6
+              Text {
+                textFormat: Text.PlainText
+                text: "Theme updates"
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                font.bold: true
+                width: parent.width
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: root.themeLines()
                 color: Commons.Color.popups.text
                 font.family: Style.font.family
                 font.pixelSize: root.bodySize()
@@ -822,28 +894,39 @@ BarWidget {
                 onClicked: root.shiftSchedule(0, 15)
               }
             }
-            ActionButton {
-              label: root.look().color_palette === "colorblind-safe" ? "Colorblind-safe accents: on" : "Colorblind-safe accents: off"
-              onClicked: {
-                var next = root.look().color_palette === "colorblind-safe" ? "theme" : "colorblind-safe"
-                root.saveSetting("accessibility.color_palette", next)
+            Grid {
+              width: parent.width
+              columns: 2
+              columnSpacing: 8
+              rowSpacing: 8
+              ActionButton {
+                width: (parent.width - 8) / 2
+                label: root.look().color_palette === "colorblind-safe" ? "Colorblind-safe: on" : "Colorblind-safe: off"
+                onClicked: {
+                  var next = root.look().color_palette === "colorblind-safe" ? "theme" : "colorblind-safe"
+                  root.saveSetting("accessibility.color_palette", next)
+                }
               }
-            }
-            ActionButton {
-              label: root.look().high_contrast ? "High contrast: on" : "High contrast: off"
-              onClicked: root.saveSetting("accessibility.high_contrast", root.look().high_contrast ? "false" : "true")
-            }
-            ActionButton {
-              label: root.look().reduced_motion ? "Reduced motion: on" : "Reduced motion: off"
-              onClicked: root.saveSetting("accessibility.reduced_motion", root.look().reduced_motion ? "false" : "true")
-            }
-            ActionButton {
-              label: root.look().large_text ? "Larger text: on" : "Larger text: off"
-              onClicked: root.saveSetting("accessibility.large_text", root.look().large_text ? "false" : "true")
-            }
-            ActionButton {
-              label: root.look().distinct_shapes ? "Distinct shapes: on" : "Distinct shapes: off"
-              onClicked: root.saveSetting("accessibility.distinct_shapes", root.look().distinct_shapes ? "false" : "true")
+              ActionButton {
+                width: (parent.width - 8) / 2
+                label: root.look().high_contrast ? "High contrast: on" : "High contrast: off"
+                onClicked: root.saveSetting("accessibility.high_contrast", root.look().high_contrast ? "false" : "true")
+              }
+              ActionButton {
+                width: (parent.width - 8) / 2
+                label: root.look().reduced_motion ? "Reduced motion: on" : "Reduced motion: off"
+                onClicked: root.saveSetting("accessibility.reduced_motion", root.look().reduced_motion ? "false" : "true")
+              }
+              ActionButton {
+                width: (parent.width - 8) / 2
+                label: root.look().large_text ? "Larger text: on" : "Larger text: off"
+                onClicked: root.saveSetting("accessibility.large_text", root.look().large_text ? "false" : "true")
+              }
+              ActionButton {
+                width: (parent.width - 8) / 2
+                label: root.look().distinct_shapes ? "Distinct shapes: on" : "Distinct shapes: off"
+                onClicked: root.saveSetting("accessibility.distinct_shapes", root.look().distinct_shapes ? "false" : "true")
+              }
             }
           }
         }

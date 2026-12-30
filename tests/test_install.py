@@ -159,7 +159,9 @@ class InstallTests(unittest.TestCase):
             )
             uninstall = subprocess.run(["bash", str(ROOT / "uninstall.sh")], env=env, capture_output=True, text=True)
             self.assertEqual(uninstall.returncode, 0, uninstall.stderr + uninstall.stdout)
-            self.assertIn('require("hypr.looknfeel")', main.read_text(encoding="utf-8"))
+            leftover = main.read_text(encoding="utf-8")
+            self.assertIn('require("hypr.looknfeel")', leftover)
+            self.assertNotIn("omarchy-safe-update", leftover)
 
     def test_first_install_rescans_then_enables_widget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -29,6 +29,7 @@ The window shows:
 - the last check time in local time, such as Today 2:46 PM
 - pending system updates, by package name
 - pending plugin updates, by plugin name
+- pending theme updates, by theme name, when any are waiting
 - **Check**
 - **Update / Approve**, with a confirm step
 - **Settings**: one mode choice among Notify only, Approve, and Download, plus the schedule time and the accessibility toggles

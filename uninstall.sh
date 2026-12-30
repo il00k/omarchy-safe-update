@@ -79,16 +79,6 @@ fi
 HYPR_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 LUA_RULE="$HYPR_DIR/omarchy-safe-update.lua"
 CONF_RULE="$HYPR_DIR/omarchy-safe-update.conf"
-if [[ -f $LUA_RULE ]] && grep -q "Managed by omarchy-safe-update" "$LUA_RULE"; then
-  rm -f -- "$LUA_RULE"
-elif [[ -e $LUA_RULE ]]; then
-  LEFTOVER+=("$LUA_RULE")
-fi
-if [[ -f $CONF_RULE ]] && grep -q "Managed by omarchy-safe-update" "$CONF_RULE"; then
-  rm -f -- "$CONF_RULE"
-elif [[ -e $CONF_RULE ]]; then
-  LEFTOVER+=("$CONF_RULE")
-fi
 hypr_config_target() {
   local path="$1"
   local target
@@ -124,6 +114,16 @@ if not starts:
 start = starts[0]
 end_at = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == end), None)
 if end_at is None:
+    # Keep later config lines. Drop only this app's begin marker and require/source line.
+    kept = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped == begin:
+            continue
+        if "hypr.omarchy-safe-update" in stripped or "omarchy-safe-update.conf" in stripped:
+            continue
+        kept.append(line)
+    path.write_text("".join(kept), encoding="utf-8")
     raise SystemExit(0)
 kept = lines[:start] + lines[end_at + 1 :]
 path.write_text("".join(kept), encoding="utf-8")
@@ -132,6 +132,16 @@ PY
 }
 remove_marked_block "$HYPR_DIR/hyprland.lua" "-- BEGIN omarchy-safe-update" "-- END omarchy-safe-update"
 remove_marked_block "$HYPR_DIR/hyprland.conf" "# BEGIN omarchy-safe-update" "# END omarchy-safe-update"
+if [[ -f $LUA_RULE ]] && grep -q "Managed by omarchy-safe-update" "$LUA_RULE"; then
+  rm -f -- "$LUA_RULE"
+elif [[ -e $LUA_RULE ]]; then
+  LEFTOVER+=("$LUA_RULE")
+fi
+if [[ -f $CONF_RULE ]] && grep -q "Managed by omarchy-safe-update" "$CONF_RULE"; then
+  rm -f -- "$CONF_RULE"
+elif [[ -e $CONF_RULE ]]; then
+  LEFTOVER+=("$CONF_RULE")
+fi
 if command -v hyprctl >/dev/null 2>&1; then
   hyprctl reload >/dev/null 2>&1 || true
 fi
