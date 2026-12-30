@@ -709,12 +709,6 @@ def resume() -> dict[str, Any]:
 
 
 def open_approval_terminal() -> int:
-    launcher = None
-    if which("omarchy-launch-terminal"):
-        launcher = ["omarchy-launch-terminal", "omarchy-safe-update", "approve"]
-    elif which("xdg-terminal-exec"):
-        launcher = ["xdg-terminal-exec", "omarchy-safe-update", "approve"]
-    if launcher:
-        os.execvp(launcher[0], launcher)
-    print("Open a terminal and run: omarchy-safe-update approve")
-    return 0
+    from osu.launch import installed_command, open_terminal
+
+    return open_terminal([installed_command(), "approve"])

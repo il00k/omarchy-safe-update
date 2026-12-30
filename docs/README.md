@@ -8,7 +8,7 @@ These pages are written in plain language. The GitHub Wiki mirrors the same page
 - [Configuration](configuration.md) — every setting, its default, and an example
 - [Profiles](profiles.md) — single laptop, developer, multi-machine, gamer, Ryan's setup
 - [Wait-while conditions and health checks](wait-and-health.md)
-- [Bar icon](bar-icon.md) — theme colors by default, optional colorblind-safe palette, labels, and shapes
+- [Bar icon](bar-icon.md) — icon states, the status window, and the optional colorblind-safe accents
 - [Rollback and recovery](rollback.md)
 - [Security model](security-model.md)
 - [Troubleshooting and FAQ](troubleshooting.md)

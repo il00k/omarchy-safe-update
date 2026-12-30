@@ -43,6 +43,33 @@ def tone_for(color: str) -> str:
     return TONES.get(color, "idle")
 
 
+ICON_GLYPHS = {
+    "current": "●",
+    "updates": "▲",
+    "retry": "◆",
+    "error": "■",
+}
+
+ERROR_LABELS = {"Check failed", "Failed", "Stopped", "Needs attention", "Status unavailable"}
+
+
+def icon_state(status: dict[str, Any]) -> str:
+    """Bar icon state. Shape carries the meaning when color is not enough."""
+    phase = str(status.get("phase") or "idle")
+    label = str(status.get("label") or "")
+    if phase == "failed" or label in ERROR_LABELS:
+        return "error"
+    if status.get("retry_needed") or phase == "waiting":
+        return "retry"
+    if phase in {"ready", "installing", "health"} or int(status.get("package_count") or 0) > 0:
+        return "updates"
+    return "current"
+
+
+def icon_glyph(status: dict[str, Any]) -> str:
+    return ICON_GLYPHS[icon_state(status)]
+
+
 def bar_text(label: str, color: str, look: dict[str, Any]) -> str:
     parts = []
     if look.get("distinct_shapes", True):

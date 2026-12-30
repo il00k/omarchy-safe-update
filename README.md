@@ -12,7 +12,7 @@ Full guides live in [`docs/`](docs/README.md). The GitHub Wiki mirrors the same 
 - [Configuration](docs/configuration.md) — every setting, its default, and an example
 - [Profiles](docs/profiles.md) — single laptop, developer, multi-machine, gamer, Ryan's setup
 - [Wait-while conditions and health checks](docs/wait-and-health.md)
-- [Bar icon](docs/bar-icon.md) — theme colors by default, optional colorblind-safe palette, labels, and shapes
+- [Bar icon](docs/bar-icon.md) — icon states, the status window, and the optional colorblind-safe accents
 - [Rollback and recovery](docs/rollback.md)
 - [Security model](docs/security-model.md)
 - [Troubleshooting and FAQ](docs/troubleshooting.md)
@@ -53,7 +53,7 @@ omarchy-safe-update status
 omarchy-safe-update check
 ```
 
-On current Omarchy, a Safe Update icon appears on the bar, and **Safe Update** appears in the app menu. By default it follows your Omarchy theme colors, shows a text label, and uses a different shape for each state. You can switch to the colorblind-safe blue/orange/gray palette and the other look settings in `[accessibility]` in the config file. See [Bar icon](docs/bar-icon.md).
+On current Omarchy, a Safe Update icon appears on the bar, and **Safe Update** appears in the app menu. The icon uses a different shape for up to date, updates available, retry pending, and error. Click it to open the status window. See [Bar icon](docs/bar-icon.md).
 
 If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
 
@@ -63,7 +63,7 @@ If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-updat
 | --- | --- |
 | See status | `omarchy-safe-update status` |
 | Check now | `omarchy-safe-update check` |
-| Approve and install | Click the bar icon, or run `omarchy-safe-update approve` |
+| See status and approve | Click the bar icon, or run `omarchy-safe-update window` |
 | Cancel before install starts | Right-click the bar icon, or run `omarchy-safe-update cancel` |
 | Pause | `omarchy-safe-update pause 1d` |
 | Resume | `omarchy-safe-update resume` |

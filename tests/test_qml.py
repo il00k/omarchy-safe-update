@@ -115,6 +115,7 @@ def imported_namespaces(source: str) -> set[str]:
         "Math",
         "Component",
         "Accessible",
+        "Flickable",
     }
     for match in re.finditer(r"(?m)^import\s+\S+(?:\s+\d+(?:\.\d+)?)?\s+as\s+([A-Za-z_]\w*)", source):
         names.add(match.group(1))
@@ -151,9 +152,25 @@ class QmlApiTests(unittest.TestCase):
         self.assertEqual(unknown_widget_button_properties(source), [])
         self.assertNotRegex(widget_button_block(source), r"(?m)^\s*font\.")
         self.assertIn("fontSize:", source)
-        self.assertIn("font.bold: true", source)
         self.assertIn("import qs.Commons as Commons", source)
         self.assertEqual(undefined_namespaced_references(source), [])
+        self.assertNotIn("Commons.Color.muted", source)
+        self.assertIn("Commons.Color.foreground", source)
+        self.assertIn("barForeground", source)
+
+    def test_bar_shows_an_icon_and_opens_a_popup(self) -> None:
+        source = WIDGET.read_text(encoding="utf-8")
+        self.assertIn("text: root.iconGlyph()", source)
+        self.assertIn("tooltipText: root.stateWords()", source)
+        self.assertIn("PopupCard", source)
+        self.assertIn('text: "Check now"', source)
+        self.assertIn('text: "Update / Approve"', source)
+        self.assertIn('text: "Settings"', source)
+        self.assertIn('text: "Close"', source)
+        self.assertIn('text: "Confirm"', source)
+        self.assertNotIn("status_text_labels", source)
+        for glyph in ("●", "▲", "◆", "■"):
+            self.assertIn(glyph, source)
 
     def test_lint_rejects_commons_without_namespace_import(self) -> None:
         broken = """

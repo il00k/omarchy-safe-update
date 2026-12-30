@@ -297,6 +297,90 @@ def load(path: Path | None = None) -> dict[str, Any]:
     return validate(merged)
 
 
+def _toml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
+    text = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"'
+
+
+def dumps(cfg: dict[str, Any]) -> str:
+    """Write the known settings. Comments from a hand-edited file are not kept."""
+    lines = [
+        "# Written by omarchy-safe-update.",
+        f"mode = {_toml_value(cfg['mode'])}",
+        "",
+    ]
+    for section in (
+        "schedule",
+        "categories",
+        "wait",
+        "quiet_hours",
+        "backup",
+        "health",
+        "notifications",
+        "accessibility",
+        "disk",
+        "approval",
+    ):
+        lines.append(f"[{section}]")
+        table = cfg[section]
+        for key, value in table.items():
+            if key == "checks":
+                continue
+            lines.append(f"{key} = {_toml_value(value)}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def save(cfg: dict[str, Any], path: Path | None = None) -> dict[str, Any]:
+    from osu.atomic import write_text
+
+    validated = validate(copy.deepcopy(cfg))
+    dest = path or config_file()
+    if dest.is_symlink():
+        raise ConfigError(f"refusing to write config through a symlink: {dest}")
+    write_text(dest, dumps(validated), mode=0o600)
+    return validated
+
+
+def set_value(key: str, value: str) -> dict[str, Any]:
+    cfg = load()
+    parts = key.split(".")
+    if len(parts) == 1:
+        if parts[0] != "mode":
+            raise ConfigError("only mode can be set without a section")
+        cfg["mode"] = value
+    elif len(parts) == 2:
+        section, name = parts
+        if section not in cfg or not isinstance(cfg[section], dict) or name not in cfg[section]:
+            raise ConfigError(f"unknown setting: {key}")
+        current = cfg[section][name]
+        if isinstance(current, bool):
+            lowered = value.strip().lower()
+            if lowered not in {"true", "false", "1", "0", "yes", "no", "on", "off"}:
+                raise ConfigError(f"{key} must be true or false")
+            cfg[section][name] = lowered in {"true", "1", "yes", "on"}
+        elif isinstance(current, int) and not isinstance(current, bool):
+            cfg[section][name] = int(value)
+        elif isinstance(current, list):
+            raise ConfigError(f"{key} cannot be set from the status window")
+        else:
+            cfg[section][name] = value
+    else:
+        raise ConfigError(f"unknown setting: {key}")
+    saved = save(cfg)
+    if key.startswith("schedule."):
+        from osu import timer
+
+        timer.apply_schedule(saved, enable=True)
+    return saved
+
+
 def bundled_categories_off(cfg: dict[str, Any]) -> list[str]:
     cats = cfg["categories"]
     names = []

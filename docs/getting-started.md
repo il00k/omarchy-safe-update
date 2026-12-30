@@ -39,7 +39,7 @@ omarchy-safe-update check
 
 On current Omarchy, a **Safe Update** icon appears on the bar. See [Bar icon](bar-icon.md).
 
-You can also open **Safe Update** from the app menu (Super+Space). It shows the current status and offers Check now, Update now, and Settings.
+You can also open **Safe Update** from the app menu (Super+Space). It opens the status window, with Check now, Update / Approve, Settings, and Close.
 
 If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
 
@@ -61,8 +61,8 @@ A background timer also checks on the schedule in your config. The default is da
 
 When updates are ready:
 
-1. Click the bar icon, or run `omarchy-safe-update approve`.
-2. Read the list. Type `yes` to continue.
+1. Click the bar icon, or run `omarchy-safe-update window`.
+2. Read the list. Choose **Update / Approve**, then **Confirm**.
 3. A terminal runs `omarchy update`. Type your password there if Omarchy asks.
 4. After Omarchy finishes, health checks run. If they pass, the bar goes gray.
 

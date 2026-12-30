@@ -12,13 +12,13 @@
   },
   "barWidget": {
     "displayName": "Safe Update",
-    "description": "Shows update status with a label, and optional color, shape, and contrast settings.",
+    "description": "Shows update status as an icon. Click it to open the status window.",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
       "colorPalette": "theme",
-      "statusTextLabels": true,
+      "statusTextLabels": false,
       "highContrast": false,
       "distinctShapes": true,
       "largeText": false,
@@ -36,8 +36,8 @@
         "key": "statusTextLabels",
         "type": "boolean",
         "label": "Status text labels",
-        "description": "Show words beside the icon.",
-        "defaultValue": true
+        "description": "The bar shows an icon. State words stay in the tooltip and the status window.",
+        "defaultValue": false
       },
       {
         "key": "highContrast",

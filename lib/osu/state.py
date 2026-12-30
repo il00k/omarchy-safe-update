@@ -115,6 +115,9 @@ def public_status(state: dict[str, Any]) -> dict[str, Any]:
         "risk": state.get("risk", "none"),
         "waiting_for": list(state.get("waiting_for") or []),
         "package_count": int(state.get("pending_count") or len(state.get("packages") or [])),
+        "packages": list(state.get("packages") or []),
+        "categories": dict(state.get("categories") or {}),
+        "retry_needed": bool(state.get("retry_needed")),
         "checked": bool(state.get("checked")),
         "updated_at": state.get("updated_at", ""),
     }

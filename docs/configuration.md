@@ -184,9 +184,9 @@ These settings change how status looks and how notices read. They do not change 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `color_palette` | `"theme"` | `theme` follows your Omarchy theme colors. `colorblind-safe` uses blue, orange, and gray. More palettes can be added later. |
-| `status_text_labels` | `true` | Show words beside the icon. Leave this on unless you want a compact bar. |
+| `status_text_labels` | `true` | Waybar can still show words. The Omarchy bar icon stays an icon, and the words stay in the tooltip and the status window. |
 | `high_contrast` | `false` | Use stronger contrast on the bar status. |
-| `distinct_shapes` | `true` | Use a different shape for ready, attention, and idle, so status does not depend on color alone. |
+| `distinct_shapes` | `true` | Use a different shape for up to date, updates available, retry pending, and error. |
 | `large_text` | `false` | Use larger text on the bar status. |
 | `plain_notifications` | `true` | Use plain sentences in desktop notices. Notices never rely on emoji alone. |
 | `reduced_motion` | `false` | Do not pulse the icon while a check is running. |

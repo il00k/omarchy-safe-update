@@ -21,3 +21,4 @@ First version of Omarchy Safe Update.
 - The bar widget imports Omarchy theme colors with the Commons namespace, so the status text stays readable. The app menu name is Safe Update, in the System category only.
 - Plugin and theme notices use singular and plural wording, such as "2 plugin updates are available and stay notify-only."
 - A stopped install clears a pending retry. An expired pause can resume retries. Disabling timers stays in effect until timers are applied again. The desktop entry quotes its command and does not write through a symlink.
+- The bar shows an icon with a distinct shape for each state. Clicking it opens a status window that stays open until Close. The window lists pending system and plugin updates and can check, approve, and change settings.

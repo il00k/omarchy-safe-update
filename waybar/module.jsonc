@@ -2,7 +2,7 @@
   "exec": "omarchy-safe-update status --waybar",
   "return-type": "json",
   "interval": 30,
-  "on-click": "omarchy-safe-update open",
+  "on-click": "omarchy-safe-update window",
   "on-click-right": "omarchy-safe-update cancel",
   "on-click-middle": "omarchy-safe-update check",
   "tooltip": true

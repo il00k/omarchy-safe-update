@@ -75,7 +75,7 @@ This is the owner's example setup:
 
 - notify only
 - colorblind-safe palette on (`blue` / `orange` / `gray`)
-- status text labels on
+- colorblind-safe accents on; the bar still uses shapes, and the words stay in the tooltip and status window
 - distinct shapes on
 - plain notifications on
 

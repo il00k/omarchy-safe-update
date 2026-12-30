@@ -33,6 +33,17 @@ def cmd_status(args: argparse.Namespace) -> int:
     status["accessibility"] = look
     status["tone"] = tone_for(status["color"])
     status["bar_text"] = bar_text(status["label"], status["color"], look)
+    try:
+        cfg = load()
+        status["mode"] = cfg["mode"]
+        status["schedule"] = cfg["schedule"]["on_calendar"]
+    except Exception:
+        status["mode"] = "notify"
+        status["schedule"] = ""
+    from osu.accessibility import icon_glyph, icon_state
+
+    status["icon"] = icon_state(status)
+    status["glyph"] = icon_glyph(status)
     if args.waybar:
         classes = [status["color"] if status["color"] in {"blue", "orange", "gray"} else "gray"]
         classes.append(look["color_palette"])
@@ -146,7 +157,21 @@ def cmd_history(_args: argparse.Namespace) -> int:
 
 
 def cmd_open(_args: argparse.Namespace) -> int:
-    return flow.open_approval_terminal()
+    from osu.launch import open_window
+
+    return open_window()
+
+
+def cmd_window(_args: argparse.Namespace) -> int:
+    from osu.launch import open_window
+
+    return open_window()
+
+
+def cmd_approve_terminal(_args: argparse.Namespace) -> int:
+    from osu.launch import installed_command, open_terminal
+
+    return open_terminal([installed_command(), "approve", "--yes"])
 
 
 def cmd_timer(args: argparse.Namespace) -> int:
@@ -205,6 +230,19 @@ def cmd_menu(args: argparse.Namespace) -> int:
 
 
 def cmd_config(args: argparse.Namespace) -> int:
+    if args.config_action == "set":
+        from osu.config import ConfigError, set_value
+
+        if not args.key or args.value is None:
+            print("Usage: omarchy-safe-update config set <key> <value>", file=sys.stderr)
+            return 2
+        try:
+            set_value(args.key, args.value)
+        except (ConfigError, ValueError) as exc:
+            print(f"Config error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Saved {args.key}.")
+        return 0
     cfg = _cfg()
     if args.config_action == "show":
         print(f"mode = {cfg['mode']}")
@@ -274,8 +312,14 @@ def build_parser() -> argparse.ArgumentParser:
     history = sub.add_parser("history", help="show recent history")
     history.set_defaults(func=cmd_history)
 
-    opener = sub.add_parser("open", help="open a terminal to approve")
+    opener = sub.add_parser("open", help="open the status window")
     opener.set_defaults(func=cmd_open)
+
+    window = sub.add_parser("window", help="open the status window")
+    window.set_defaults(func=cmd_window)
+
+    approve_term = sub.add_parser("approve-terminal", help="open a terminal to run an approved update")
+    approve_term.set_defaults(func=cmd_approve_terminal)
 
     menu = sub.add_parser("menu", help="show status and offer check, update, and settings")
     menu.add_argument("--from-desktop", action="store_true", help="open a terminal when launched from the app menu")
@@ -291,8 +335,10 @@ def build_parser() -> argparse.ArgumentParser:
     helper_parser.add_argument("--yes", action="store_true")
     helper_parser.set_defaults(func=cmd_helper)
 
-    config_parser = sub.add_parser("config", help="show config")
-    config_parser.add_argument("config_action", choices=["show"])
+    config_parser = sub.add_parser("config", help="show or change config")
+    config_parser.add_argument("config_action", choices=["show", "set"])
+    config_parser.add_argument("key", nargs="?")
+    config_parser.add_argument("value", nargs="?")
     config_parser.set_defaults(func=cmd_config)
     return parser
 
