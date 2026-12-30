@@ -38,6 +38,8 @@ BarWidget {
 
   function bumpFitSession() {
     root.fitSession += 1
+    root.sessionAttempts = 0
+    root.sessionWriteToken += 1
     root.sessionPending = true
     if (sessionProcess.running) {
       root.sessionQueued = true
@@ -47,9 +49,23 @@ BarWidget {
   }
 
   function writeFitSession() {
+    if (!root.sessionPending)
+      return
+    if (sessionProcess.running) {
+      root.sessionQueued = true
+      return
+    }
     root.sessionInFlight = true
     sessionProcess.command = ["python3", root.fitHelperPath(), "session", String(root.fitSession)]
     sessionProcess.running = true
+  }
+
+  function retryFitSession(token) {
+    if (token !== root.sessionWriteToken)
+      return
+    if (!root.sessionPending)
+      return
+    root.writeFitSession()
   }
 
   function finishSessionWrite(exitCode) {
@@ -64,7 +80,10 @@ BarWidget {
     if (exitCode !== 0) {
       if (root.sessionAttempts < 4) {
         root.sessionAttempts += 1
-        Qt.callLater(root.writeFitSession)
+        var token = root.sessionWriteToken
+        Qt.callLater(function() {
+          root.retryFitSession(token)
+        })
         return
       }
       root.sessionPending = false
@@ -172,6 +191,7 @@ BarWidget {
   property bool sessionQueued: false
   property bool sessionInFlight: false
   property int sessionAttempts: 0
+  property int sessionWriteToken: 0
 
   function fitWindow() {
     if (!root.popupOpen)
@@ -268,7 +288,7 @@ BarWidget {
       },
       {
         title: "Pause or uninstall",
-        body: "Pause from a terminal: omarchy-safe-update pause 1d, pause 1w, or pause with no duration until you run omarchy-safe-update resume. A manual check does not clear a pause.\n\nTo uninstall, run ./uninstall.sh from the cloned repository. That removes the program, timers, bar plugin, app menu entry, and Hyprland rules when they belong to this app. It deletes ~/.local/share/omarchy-safe-update. Config backups stay in ~/.local/state/omarchy-safe-update/backups, and your config and history stay unless you delete them.\n\nIf the optional download helper is installed, uninstall tries to remove /usr/local/libexec/omarchy-safe-update-download and /etc/sudoers.d/omarchy-safe-update-download. If it cannot, remove them yourself:\n  sudo rm -f /usr/local/libexec/omarchy-safe-update-download\n  sudo rm -f /etc/sudoers.d/omarchy-safe-update-download"
+        body: "Pause from a terminal: omarchy-safe-update pause 1d, pause 1w, or pause with no duration until you run omarchy-safe-update resume. A manual check does not clear a pause.\n\nTo uninstall, run ./uninstall.sh from the cloned repository. That removes the program, timers, bar plugin, app menu entry, app icon, and Hyprland rules when they belong to this app. It deletes ~/.local/share/omarchy-safe-update. Config backups stay in ~/.local/state/omarchy-safe-update/backups, and your config, history, and cache stay unless you delete them.\n\nIf the optional download helper is installed, uninstall tries to remove /usr/local/libexec/omarchy-safe-update-download and /etc/sudoers.d/omarchy-safe-update-download. If it cannot, remove them yourself:\n  sudo rm -f /usr/local/libexec/omarchy-safe-update-download\n  sudo rm -f /etc/sudoers.d/omarchy-safe-update-download"
       },
       {
         title: "More help",
@@ -304,7 +324,10 @@ BarWidget {
         root.fittedHeight = 0
         if (root.fittingSession === root.fitSession) {
           root.sessionPending = true
-          root.writeFitSession()
+          if (sessionProcess.running)
+            root.sessionQueued = true
+          else
+            root.writeFitSession()
         } else if (root.popupOpen) {
           Qt.callLater(root.fitWindow)
         }

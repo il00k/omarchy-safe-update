@@ -126,17 +126,19 @@ class FitWindowTests(unittest.TestCase):
         self.assertEqual(state["window"]["at"], [243, 65])
         self.assertEqual(state["window"]["size"], [580, 653])
 
-    def test_grow_moves_up_only_when_the_bottom_would_leave_the_screen(self) -> None:
+    def test_grow_caps_height_and_keeps_the_top_edge_when_the_bottom_would_leave_the_screen(self) -> None:
         result, state = self.run_fit((243, 500), (580, 538), (580, 653))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state["window"]["at"][0], 243)
-        self.assertEqual(state["window"]["at"][1], 1080 - 653)
+        self.assertEqual(state["window"]["at"], [243, 500])
+        self.assertEqual(state["window"]["size"][1], 1080 - 500)
         self.assertGreaterEqual(state["window"]["at"][1], 20)
 
     def test_grow_never_moves_above_the_reserved_bar(self) -> None:
         result, state = self.run_fit((40, 200), (580, 538), (580, 1070))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state["window"]["at"][1], 20)
+        self.assertEqual(state["window"]["at"][1], 200)
+        self.assertEqual(state["window"]["size"][1], 1080 - 200)
+        self.assertGreaterEqual(state["window"]["at"][1], 20)
 
     def test_help_keeps_the_top_edge_and_caps_height(self) -> None:
         result, state = self.run_fit(
@@ -208,8 +210,6 @@ class FitWindowTests(unittest.TestCase):
             self.assertEqual(opened.returncode, 0, opened.stderr)
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["window"]["at"], [200, 160])
-            state["window"]["at"] = [200, 115]
-            state["window"]["size"] = [920, 608]
             state["resize_to"] = [920, 500]
             state_path.write_text(json.dumps(state), encoding="utf-8")
             restored = subprocess.run(
@@ -272,8 +272,7 @@ class FitWindowTests(unittest.TestCase):
             )
             self.assertEqual(opened.returncode, 0, opened.stderr)
             state = json.loads(state_path.read_text(encoding="utf-8"))
-            state["window"]["at"] = [200, 115]
-            state["window"]["size"] = [920, 608]
+            self.assertEqual(state["window"]["at"], [200, 160])
             state["resize_to"] = [920, 500]
             state["fail_move"] = True
             state_path.write_text(json.dumps(state), encoding="utf-8")
@@ -285,8 +284,7 @@ class FitWindowTests(unittest.TestCase):
                 env=env,
             )
             self.assertNotEqual(failed.returncode, 0)
-            anchor = state_home / "omarchy-safe-update" / "help-anchor.json"
-            self.assertTrue(anchor.is_file())
+            state = json.loads(state_path.read_text(encoding="utf-8"))
             state["fail_move"] = False
             state_path.write_text(json.dumps(state), encoding="utf-8")
             restored = subprocess.run(
@@ -298,8 +296,8 @@ class FitWindowTests(unittest.TestCase):
             )
             self.assertEqual(restored.returncode, 0, restored.stderr)
             state = json.loads(state_path.read_text(encoding="utf-8"))
-            self.assertEqual(state["window"]["at"], [200, 160])
-            self.assertFalse(anchor.exists())
+            self.assertEqual(state["window"]["at"][1], 160)
+            self.assertEqual(state["window"]["size"][1], 500)
 
     def test_help_retry_keeps_the_first_saved_anchor(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -349,8 +347,7 @@ class FitWindowTests(unittest.TestCase):
             )
             self.assertEqual(started.returncode, 0, started.stderr)
             state = json.loads(state_path.read_text(encoding="utf-8"))
-            state["window"]["at"] = [200, 115]
-            state_path.write_text(json.dumps(state), encoding="utf-8")
+            self.assertEqual(state["window"]["at"], [200, 160])
             retried = subprocess.run(
                 [sys.executable, str(FIT), "920", "653", "help"],
                 check=False,
@@ -359,8 +356,6 @@ class FitWindowTests(unittest.TestCase):
                 env=env,
             )
             self.assertEqual(retried.returncode, 0, retried.stderr)
-            anchor = json.loads((state_home / "omarchy-safe-update" / "help-anchor.json").read_text(encoding="utf-8"))
-            self.assertEqual(anchor, {"x": 200, "y": 160})
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["window"]["at"], [200, 160])
 
@@ -417,9 +412,6 @@ class FitWindowTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["window"]["at"], [200, 160])
-            anchor = json.loads((anchor_dir / "help-anchor.json").read_text(encoding="utf-8"))
-            self.assertEqual(anchor["session"], 2)
-            self.assertEqual(anchor["y"], 160)
 
     def test_stale_fit_session_does_not_move_the_window(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -480,6 +472,112 @@ class FitWindowTests(unittest.TestCase):
             self.assertEqual(state["window"]["at"], [200, 160])
             self.assertEqual(state["window"]["size"], [920, 500])
             self.assertEqual(state["dispatches"], [])
+
+    def test_back_after_help_keeps_the_centered_top_edge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            hyprctl = bindir / "hyprctl"
+            hyprctl.write_text(FAKE_HYPRCTL, encoding="utf-8")
+            hyprctl.chmod(hyprctl.stat().st_mode | stat.S_IEXEC)
+            state_path = Path(tmp) / "state.json"
+            monitor = {
+                "id": 0,
+                "x": 0,
+                "y": 0,
+                "width": 1366,
+                "height": 768,
+                "scale": 1,
+                "transform": 0,
+                "reserved": [0, 20, 0, 0],
+            }
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "window": {
+                            "title": "Omarchy Safe Update",
+                            "address": "0xabc",
+                            "monitor": 0,
+                            "at": [223, 160],
+                            "size": [920, 468],
+                        },
+                        "monitor": monitor,
+                        "resize_to": [920, 653],
+                        "dispatches": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+            env["OSU_FIT_STATE"] = str(state_path)
+            env["XDG_STATE_HOME"] = str(Path(tmp) / "state")
+            opened = subprocess.run(
+                [sys.executable, str(FIT), "session", "1"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(opened.returncode, 0, opened.stderr)
+            helped = subprocess.run(
+                [sys.executable, str(FIT), "920", "653", "help-start", "1"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(helped.returncode, 0, helped.stderr)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["window"]["at"], [223, 160])
+            self.assertEqual(state["window"]["size"], [920, 608])
+            state["resize_to"] = [920, 653]
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            restored = subprocess.run(
+                [sys.executable, str(FIT), "920", "653", "restore", "1"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["window"]["at"], [223, 160])
+            state["resize_to"] = [920, 468]
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+            shrunk = subprocess.run(
+                [sys.executable, str(FIT), "920", "468", "grow", "1"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(shrunk.returncode, 0, shrunk.stderr)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["window"]["at"], [223, 160])
+            self.assertEqual(state["window"]["size"], [920, 468])
+
+    def test_check_growth_keeps_the_centered_top_edge_and_caps_height(self) -> None:
+        result, state = self.run_fit(
+            (223, 143),
+            (920, 468),
+            (920, 653),
+            monitor={
+                "id": 0,
+                "x": 0,
+                "y": 0,
+                "width": 1366,
+                "height": 768,
+                "scale": 1,
+                "transform": 0,
+                "reserved": [0, 20, 0, 0],
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(state["window"]["at"], [223, 143])
+        self.assertEqual(state["window"]["size"][1], 768 - 143)
+        self.assertLessEqual(state["window"]["at"][1] + state["window"]["size"][1], 768)
+        self.assertGreaterEqual(state["window"]["at"][1], 20)
 
     def test_open_and_close_keep_the_same_rounded_position(self) -> None:
         opened, state = self.run_fit((243.4, 65.4), (580, 538), (580, 653))
