@@ -43,7 +43,7 @@ Use a real Omarchy laptop. Do not run these steps as root.
 2. Confirm `omarchy-safe-update status` says **Not checked yet** and the bar icon is a circle.
 3. Run `omarchy-safe-update check`. Confirm the state matches reality: no updates, updates ready, or notices.
 4. Confirm the bar shows an icon, not a sentence. Hover for the state in words.
-5. Left-click the bar icon. Confirm the status window opens and stays open. It should list system and plugin updates, and offer Check now, Update / Approve, Settings, and Close.
+5. Left-click the bar icon. Confirm the status popup opens and stays open until Close or Esc. It should list system and plugin updates by name, and offer Check now, Update / Approve, Settings, and Close.
 6. Right-click, or run `omarchy-safe-update cancel`, and confirm nothing was installed.
 7. If updates are waiting, run `omarchy-safe-update approve`, type `yes`, and type your password only in Omarchy's prompt.
 8. Confirm `omarchy update` ran, not a private pacman install.

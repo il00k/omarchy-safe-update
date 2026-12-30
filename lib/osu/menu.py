@@ -22,27 +22,57 @@ def show_status() -> None:
         print(status["detail"])
     if status.get("waiting_for"):
         print("Waiting for: " + "; ".join(status["waiting_for"]))
+    categories = status.get("categories") or {}
+    packages = list(status.get("packages") or [])
+    if packages:
+        print("System updates:")
+        for line in packages:
+            print(f"  {line}")
+    plugins = list(categories.get("plugins") or [])
+    if plugins:
+        print("Plugin updates:")
+        for name in plugins:
+            print(f"  {name}")
 
 
-def show_settings() -> None:
-    cfg = load()
-    print(f"mode = {cfg['mode']}")
-    print(f"schedule.on_calendar = {cfg['schedule']['on_calendar']}")
-    access = cfg["accessibility"]
-    for key in (
-        "color_palette",
-        "status_text_labels",
-        "high_contrast",
-        "distinct_shapes",
-        "large_text",
-        "plain_notifications",
-        "reduced_motion",
-    ):
-        value = access[key]
-        if isinstance(value, bool):
-            value = str(value).lower()
-        print(f"accessibility.{key} = {value}")
-    print(f"Edit settings in {config_file()}")
+def show_settings(input_fn: InputFn = input) -> None:
+    from osu.config import ConfigError, save_values
+
+    while True:
+        cfg = load()
+        print(f"mode = {cfg['mode']}")
+        print(f"schedule.on_calendar = {cfg['schedule']['on_calendar']}")
+        access = cfg["accessibility"]
+        print(f"accessibility.color_palette = {access['color_palette']}")
+        print(f"accessibility.high_contrast = {str(access['high_contrast']).lower()}")
+        print(f"accessibility.reduced_motion = {str(access['reduced_motion']).lower()}")
+        print("1) Toggle notify-only")
+        print("2) Toggle download mode")
+        print("3) Change schedule")
+        print("4) Toggle colorblind-safe accents")
+        print("5) Back")
+        try:
+            choice = input_fn("Choose 1 to 5: ").strip()
+        except EOFError:
+            print()
+            return
+        try:
+            if choice == "1":
+                save_values({"mode": "approve" if cfg["mode"] == "notify" else "notify"})
+            elif choice == "2":
+                save_values({"mode": "approve" if cfg["mode"] == "download" else "download"})
+            elif choice == "3":
+                value = input_fn("Schedule, for example *-*-* 09:00:00: ").strip()
+                save_values({"schedule.on_calendar": value})
+            elif choice == "4":
+                nxt = "theme" if access["color_palette"] == "colorblind-safe" else "colorblind-safe"
+                save_values({"accessibility.color_palette": nxt})
+            elif choice in {"5", "q", "back"}:
+                return
+            else:
+                print("Choose 1 to 5.")
+        except (ConfigError, ValueError) as exc:
+            print(f"Settings were not saved: {exc}")
 
 
 def installed_command() -> str:
@@ -65,7 +95,7 @@ def relaunch_in_terminal() -> int:
     if which("omarchy-launch-terminal"):
         launcher = ["omarchy-launch-terminal", *command]
     elif which("xdg-terminal-exec"):
-        launcher = ["xdg-terminal-exec", *command]
+        launcher = ["xdg-terminal-exec", "--", *command]
     if not launcher:
         print("Open a terminal and run: omarchy-safe-update menu")
         return 1
@@ -98,7 +128,7 @@ def run_menu(*, from_desktop: bool = False, input_fn: InputFn = input) -> int:
         elif choice == "2":
             flow.approve(load())
         elif choice == "3":
-            show_settings()
+            show_settings(input_fn)
         else:
             print("Choose 1, 2, 3, or 4.")
         print()

@@ -129,6 +129,51 @@ BarWidget {
     return phase === "ready" || phase === "waiting" || phase === "failed"
   }
 
+  function scheduleParts() {
+    var raw = root.statusData && root.statusData.schedule ? String(root.statusData.schedule) : "*-*-* 09:00:00"
+    var bits = raw.split(" ")
+    var clock = bits.length > 1 ? bits[1] : "09:00:00"
+    var parts = clock.split(":")
+    return { hour: parseInt(parts[0], 10) || 0, minute: parseInt(parts[1], 10) || 0 }
+  }
+
+  function scheduleText() {
+    var parts = root.scheduleParts()
+    var hour = parts.hour < 10 ? "0" + parts.hour : String(parts.hour)
+    var minute = parts.minute < 10 ? "0" + parts.minute : String(parts.minute)
+    return hour + ":" + minute
+  }
+
+  function saveSetting(key, value) {
+    saveProcess.pending = ["omarchy-safe-update", "config", "set", key, value]
+    saveProcess.running = true
+  }
+
+  function shiftSchedule(hourDelta, minuteDelta) {
+    var parts = root.scheduleParts()
+    var total = parts.hour * 60 + parts.minute + hourDelta * 60 + minuteDelta
+    total = (total + 24 * 60) % (24 * 60)
+    var hour = Math.floor(total / 60)
+    var minute = total % 60
+    var hourText = hour < 10 ? "0" + hour : String(hour)
+    var minuteText = minute < 10 ? "0" + minute : String(minute)
+    root.saveSetting("schedule.on_calendar", "*-*-* " + hourText + ":" + minuteText + ":00")
+  }
+
+  ShellIpc {
+    target: "io.github.il00k.safe-update"
+    function open(): void {
+      root.popupOpen = true
+      root.refresh()
+    }
+    function close(): void { root.close() }
+    function toggle(): void {
+      root.popupOpen = !root.popupOpen
+      if (root.popupOpen) root.refresh()
+      else root.close()
+    }
+  }
+
   Component.onCompleted: refresh()
 
   FileView {
@@ -216,9 +261,13 @@ BarWidget {
       } else if (mouseButton === Qt.MiddleButton) {
         checkProcess.running = true
       } else {
-        // A real window can take keyboard focus. The bar popup cannot, so the
-        // schedule field would not receive typing.
-        Quickshell.execDetached(["omarchy-safe-update", "window"])
+        root.popupOpen = !root.popupOpen
+        if (root.popupOpen) {
+          root.refresh()
+          popupKeys.forceActiveFocus()
+        } else {
+          root.close()
+        }
       }
     }
   }
@@ -230,7 +279,13 @@ BarWidget {
     owner: root
     open: root.popupOpen
     contentWidth: popup.fittedContentWidth(Style.space(360))
-    contentHeight: popup.fittedContentHeight(column.implicitHeight, Style.space(520))
+    contentHeight: popup.fittedContentHeight(column.implicitHeight, Style.space(560))
+
+    FocusScope {
+      id: popupKeys
+      anchors.fill: parent
+      focus: root.popupOpen
+      Keys.onEscapePressed: root.close()
 
     Flickable {
       id: scroller
@@ -371,25 +426,41 @@ BarWidget {
               saveProcess.running = true
             }
           }
-          Text {
-            textFormat: Text.PlainText
-            text: "Schedule"
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: Style.font.bodySmall
+          Button {
+            text: root.statusData && root.statusData.mode === "download" ? "Download mode: on" : "Download mode: off"
+            foreground: Commons.Color.popups.text
+            onClicked: root.saveSetting("mode", root.statusData && root.statusData.mode === "download" ? "approve" : "download")
           }
           Text {
             textFormat: Text.PlainText
-            text: root.statusData && root.statusData.schedule ? root.statusData.schedule : "*-*-* 09:00:00"
+            text: "Schedule " + root.scheduleText()
             color: Commons.Color.popups.text
             font.family: Style.font.family
-            font.pixelSize: Style.font.bodySmall
+            font.pixelSize: Style.font.body
             width: parent.width
           }
-          Button {
-            text: "Edit schedule in the status window"
-            foreground: Commons.Color.popups.text
-            onClicked: Quickshell.execDetached(["omarchy-safe-update", "window"])
+          Row {
+            spacing: Style.space(6)
+            Button {
+              text: "Hour -"
+              foreground: Commons.Color.popups.text
+              onClicked: root.shiftSchedule(-1, 0)
+            }
+            Button {
+              text: "Hour +"
+              foreground: Commons.Color.popups.text
+              onClicked: root.shiftSchedule(1, 0)
+            }
+            Button {
+              text: "Min -"
+              foreground: Commons.Color.popups.text
+              onClicked: root.shiftSchedule(0, -15)
+            }
+            Button {
+              text: "Min +"
+              foreground: Commons.Color.popups.text
+              onClicked: root.shiftSchedule(0, 15)
+            }
           }
           Button {
             text: root.look().color_palette === "colorblind-safe" ? "Colorblind-safe accents: on" : "Colorblind-safe accents: off"
@@ -411,10 +482,17 @@ BarWidget {
           Button {
             text: root.look().reduced_motion ? "Reduced motion: on" : "Reduced motion: off"
             foreground: Commons.Color.popups.text
-            onClicked: {
-              saveProcess.pending = ["omarchy-safe-update", "config", "set", "accessibility.reduced_motion", root.look().reduced_motion ? "false" : "true"]
-              saveProcess.running = true
-            }
+            onClicked: root.saveSetting("accessibility.reduced_motion", root.look().reduced_motion ? "false" : "true")
+          }
+          Button {
+            text: root.look().large_text ? "Larger text: on" : "Larger text: off"
+            foreground: Commons.Color.popups.text
+            onClicked: root.saveSetting("accessibility.large_text", root.look().large_text ? "false" : "true")
+          }
+          Button {
+            text: root.look().distinct_shapes ? "Distinct shapes: on" : "Distinct shapes: off"
+            foreground: Commons.Color.popups.text
+            onClicked: root.saveSetting("accessibility.distinct_shapes", root.look().distinct_shapes ? "false" : "true")
           }
         }
 
@@ -453,6 +531,7 @@ BarWidget {
           }
         }
       }
+    }
     }
   }
 }

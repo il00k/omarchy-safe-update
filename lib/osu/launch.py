@@ -21,9 +21,9 @@ def installed_command() -> str:
     return "omarchy-safe-update"
 
 
-def terminal_argv(command: list[str]) -> list[str] | None:
+def terminal_argv(command: list[str], *, presentation: bool = True) -> list[str] | None:
     """Return a launcher that keeps the command in the terminal foreground."""
-    if which("omarchy-launch-floating-terminal-with-presentation"):
+    if presentation and which("omarchy-launch-floating-terminal-with-presentation"):
         return ["omarchy-launch-floating-terminal-with-presentation", *command]
     if which("omarchy-launch-terminal"):
         return ["omarchy-launch-terminal", *command]
@@ -32,8 +32,8 @@ def terminal_argv(command: list[str]) -> list[str] | None:
     return None
 
 
-def open_terminal(command: list[str]) -> int:
-    launcher = terminal_argv(command)
+def open_terminal(command: list[str], *, presentation: bool = True) -> int:
+    launcher = terminal_argv(command, presentation=presentation)
     if not launcher:
         print("Open a terminal and run: " + " ".join(command))
         return 1
@@ -41,55 +41,21 @@ def open_terminal(command: list[str]) -> int:
     return 1
 
 
-def _window_pid_path():
-    from osu.paths import state_dir
-
-    return state_dir() / "window.pid"
-
-
-def _existing_window_pid() -> int | None:
-    path = _window_pid_path()
-    if not path.is_file():
-        return None
-    try:
-        pid = int(path.read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return None
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return None
-    return pid
-
-
-def _focus_window() -> None:
-    if which("hyprctl"):
-        subprocess.run(["hyprctl", "dispatch", "focuswindow", "title:Safe Update"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    elif which("wmctrl"):
-        subprocess.run(["wmctrl", "-a", "Safe Update"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def open_bar_popup() -> bool:
+    """Ask the Omarchy bar to open the Safe Update popup. No extra package."""
+    if not which("omarchy-shell"):
+        return False
+    completed = subprocess.run(
+        ["omarchy-shell", "io.github.il00k.safe-update", "open"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return completed.returncode == 0
 
 
 def open_window() -> int:
-    """Open the status window. A second click focuses the window already open."""
-    existing = _existing_window_pid()
-    if existing:
-        _focus_window()
+    """Open the bar popup when the shell is running. Otherwise use the terminal menu."""
+    if open_bar_popup():
         return 0
-    try:
-        import tkinter  # noqa: F401
-    except ImportError:
-        return open_terminal([installed_command(), "menu"])
-    from osu.gui import run_window
-    from osu.paths import ensure_private_dir, state_dir
-
-    ensure_private_dir(state_dir())
-    path = _window_pid_path()
-    path.write_text(f"{os.getpid()}\n", encoding="utf-8")
-    try:
-        return run_window()
-    finally:
-        try:
-            if path.read_text(encoding="utf-8").strip() == str(os.getpid()):
-                path.unlink(missing_ok=True)
-        except OSError:
-            pass
+    return open_terminal([installed_command(), "menu"], presentation=False)

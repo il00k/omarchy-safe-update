@@ -39,7 +39,7 @@ omarchy-safe-update check
 
 On current Omarchy, a **Safe Update** icon appears on the bar. See [Bar icon](bar-icon.md).
 
-You can also open **Safe Update** from the app menu (Super+Space). It opens the status window, with Check now, Update / Approve, Settings, and Close.
+You can also open **Safe Update** from the app menu (Super+Space). It opens the bar popup when the shell is running. Otherwise it opens a terminal menu.
 
 If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
 

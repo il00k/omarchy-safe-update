@@ -116,6 +116,7 @@ def imported_namespaces(source: str) -> set[str]:
         "Component",
         "Accessible",
         "Flickable",
+        "Keys",
     }
     for match in re.finditer(r"(?m)^import\s+\S+(?:\s+\d+(?:\.\d+)?)?\s+as\s+([A-Za-z_]\w*)", source):
         names.add(match.group(1))
@@ -162,8 +163,12 @@ class QmlApiTests(unittest.TestCase):
         source = WIDGET.read_text(encoding="utf-8")
         self.assertIn("text: root.iconGlyph()", source)
         self.assertIn("tooltipText: root.stateWords()", source)
-        self.assertIn('Quickshell.execDetached(["omarchy-safe-update", "window"])', source)
+        self.assertNotIn('omarchy-safe-update", "window"', source)
+        self.assertIn("root.popupOpen = !root.popupOpen", source)
+        self.assertIn("Keys.onEscapePressed: root.close()", source)
         self.assertIn("PopupCard", source)
+        self.assertIn("Download mode:", source)
+        self.assertIn("Hour +", source)
         self.assertIn('text: "Check now"', source)
         self.assertIn('text: "Update / Approve"', source)
         self.assertIn('text: "Settings"', source)

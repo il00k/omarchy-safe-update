@@ -19,17 +19,19 @@ Turn on `accessibility.color_palette = "colorblind-safe"` if you also want blue,
 
 ## Status window
 
-Left-click the icon to open the status window. It stays open until you choose **Close**.
+Left-click the icon to open the status popup. It stays open until you choose **Close** or press Esc. It does not need Tk or any other extra package.
 
-The window shows:
+The popup shows:
 
 - the current state in words
-- pending system updates
-- pending plugin updates
+- pending system updates, by package name
+- pending plugin updates, by plugin name
 - **Check now**
 - **Update / Approve**, with a confirm step
-- **Settings**: notify-only on or off, the schedule, and the accessibility toggles
+- **Settings**: notify-only, download mode, schedule time, and the accessibility toggles
 - **Close**
+
+A failed settings save is shown in the popup. The schedule buttons move the daily check by one hour or 15 minutes.
 
 Approving does not skip Omarchy's own update. After you confirm, a terminal opens and runs the approval path, which calls `omarchy update`. Type your password there if Omarchy asks.
 
@@ -37,7 +39,7 @@ Approving does not skip Omarchy's own update. After you confirm, a terminal open
 
 | Click | What it does |
 | --- | --- |
-| Left click | Opens the status window, or focuses it if it is already open. |
+| Left click | Opens or closes the status popup. |
 | Right click | Cancels if installation has not started. |
 | Middle click | Checks for updates now. |
 
@@ -57,3 +59,5 @@ omarchy-safe-update status --json
 omarchy-safe-update status --waybar
 omarchy-safe-update window
 ```
+
+`omarchy-safe-update window` opens the bar popup when the Omarchy shell is running. If the shell is not available, it opens a terminal menu instead. That menu lists system and plugin names, can change settings, and Quit exits without waiting for a key press.

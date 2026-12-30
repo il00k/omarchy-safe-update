@@ -138,6 +138,34 @@ class LaunchTests(unittest.TestCase):
             argv = terminal_argv(["omarchy-safe-update", "approve", "--yes"])
         self.assertEqual(argv, ["omarchy-launch-terminal", "omarchy-safe-update", "approve", "--yes"])
 
+    def test_menu_launcher_does_not_wait_for_a_key(self) -> None:
+        def fake_which(name: str) -> str | None:
+            if name in {"omarchy-launch-floating-terminal-with-presentation", "omarchy-launch-terminal"}:
+                return "/usr/bin/" + name
+            return None
+
+        with patch("osu.launch.which", side_effect=fake_which):
+            argv = terminal_argv(["omarchy-safe-update", "menu"], presentation=False)
+        self.assertEqual(argv[0], "omarchy-launch-terminal")
+
+    def test_window_command_does_not_need_tk(self) -> None:
+        import builtins
+        from osu.launch import open_window
+
+        real_import = builtins.__import__
+
+        def blocked(name, *args, **kwargs):
+            if name == "tkinter" or name.startswith("tkinter."):
+                raise ImportError("tkinter blocked")
+            return real_import(name, *args, **kwargs)
+
+        with patch("osu.launch.open_bar_popup", return_value=False), patch(
+            "osu.launch.open_terminal", return_value=0
+        ) as opened, patch("builtins.__import__", side_effect=blocked):
+            self.assertEqual(open_window(), 0)
+        opened.assert_called_once()
+        self.assertEqual(opened.call_args.kwargs.get("presentation"), False)
+
     def test_presentation_launcher_is_preferred(self) -> None:
         def fake_which(name: str) -> str | None:
             if name == "omarchy-launch-floating-terminal-with-presentation":
