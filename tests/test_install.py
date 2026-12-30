@@ -36,7 +36,10 @@ class InstallTests(unittest.TestCase):
             self.assertTrue(desktop.is_file())
             self.assertTrue(icon.is_file())
             desktop_text = desktop.read_text(encoding="utf-8")
-            self.assertIn("Name=Omarchy Safe Update", desktop_text)
+            self.assertIn("Name=Safe Update", desktop_text)
+            self.assertIn("GenericName=Omarchy update checker", desktop_text)
+            self.assertIn("Categories=System;", desktop_text)
+            self.assertNotIn("Categories=System;Settings;", desktop_text)
             self.assertIn("menu --from-desktop", desktop_text)
             self.assertIn(f'Exec="{binary}" menu --from-desktop', desktop_text)
             self.assertIn(str(icon), desktop_text)
@@ -180,7 +183,7 @@ exit 1
             self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
             self.assertEqual(target.read_text(encoding="utf-8"), "omarchy-safe-update\nkeep me\n")
             self.assertFalse(desktop.is_symlink())
-            self.assertIn("Name=Omarchy Safe Update", desktop.read_text(encoding="utf-8"))
+            self.assertIn("Name=Safe Update", desktop.read_text(encoding="utf-8"))
 
     def test_menu_relaunch_uses_the_installed_command(self) -> None:
         sys.path.insert(0, str(ROOT / "lib"))

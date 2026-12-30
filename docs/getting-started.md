@@ -28,7 +28,7 @@ The installer:
 - does not download anything
 - does not install the optional download helper
 - rescans the Omarchy plugin list and enables the bar widget, and prints the error if that fails
-- adds **Omarchy Safe Update** to the app menu, with its own icon
+- adds **Safe Update** to the app menu, with its own icon
 
 After install, make sure `~/.local/bin` is on your path, then:
 
@@ -39,7 +39,7 @@ omarchy-safe-update check
 
 On current Omarchy, a **Safe Update** icon appears on the bar. See [Bar icon](bar-icon.md).
 
-You can also open **Omarchy Safe Update** from the app menu (Super+Space). It shows the current status and offers Check now, Update now, and Settings.
+You can also open **Safe Update** from the app menu (Super+Space). It shows the current status and offers Check now, Update now, and Settings.
 
 If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
 

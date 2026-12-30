@@ -35,6 +35,13 @@ def _set(state: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     return state
 
 
+def _held_note(count: int, kind: str) -> str:
+    noun = kind if count == 1 else kind + "s"
+    verb = "is" if count == 1 else "are"
+    stay = "stays" if count == 1 else "stay"
+    return f"{count} {noun} update {verb} available and {stay} notify-only."
+
+
 def _paused(state: dict[str, Any]) -> bool:
     return pause_is_active(state)
 
@@ -141,9 +148,9 @@ def _check_and_download(
             f"{len(firmware)} firmware update(s) available. Run: omarchy update firmware"
         )
     if report.get("plugins_held"):
-        held_notes.append(f"{len(report['plugins_held'])} plugin update(s) available (notify only)")
+        held_notes.append(_held_note(len(report["plugins_held"]), "plugin"))
     if report.get("themes_held"):
-        held_notes.append(f"{len(report['themes_held'])} theme update(s) available (notify only)")
+        held_notes.append(_held_note(len(report["themes_held"]), "theme"))
     seen_news = set(state.get("seen_news") or [])
     new_news = [title for title in (report.get("news") or []) if title not in seen_news]
     extra_bits = []

@@ -18,4 +18,5 @@ First version of Omarchy Safe Update.
 - The installer rescans the Omarchy plugin registry, retries enable, and reports a widget enable failure instead of hiding it.
 - The retry timer starts only while a check or install is waiting to be tried again.
 - The installer adds a user-level app menu entry with its own icon. It opens a terminal status view with check, update now, and settings. The uninstaller removes that entry.
+- The bar widget imports Omarchy theme colors with the Commons namespace, so the status text stays readable. The app menu name is Safe Update, in the System category only.
 - A stopped install clears a pending retry. An expired pause can resume retries. Disabling timers stays in effect until timers are applied again. The desktop entry quotes its command and does not write through a symlink.

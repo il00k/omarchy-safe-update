@@ -151,13 +151,13 @@ cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Omarchy Safe Update
-GenericName=Update checker
+Name=Safe Update
+GenericName=Omarchy update checker
 Comment=Check for Omarchy updates and approve them yourself
 Exec="$desktop_exec" menu --from-desktop
 Icon=$ICON_FILE
 Terminal=true
-Categories=System;Settings;
+Categories=System;
 Keywords=omarchy;update;safe;
 StartupNotify=false
 X-Omarchy-Safe-Update=true

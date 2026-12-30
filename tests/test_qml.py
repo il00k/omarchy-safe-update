@@ -102,6 +102,35 @@ def assigned_properties(block: str) -> list[str]:
     return names
 
 
+def imported_namespaces(source: str) -> set[str]:
+    names = {
+        "Qt",
+        "Quickshell",
+        "Animation",
+        "Text",
+        "Style",
+        "Util",
+        "Border",
+        "JSON",
+        "Math",
+        "Component",
+        "Accessible",
+    }
+    for match in re.finditer(r"(?m)^import\s+\S+(?:\s+\d+(?:\.\d+)?)?\s+as\s+([A-Za-z_]\w*)", source):
+        names.add(match.group(1))
+    return names
+
+
+def undefined_namespaced_references(source: str) -> list[str]:
+    imported = imported_namespaces(source)
+    missing = []
+    for match in re.finditer(r"(?<![\w.])([A-Z][A-Za-z0-9_]*)\.", source):
+        name = match.group(1)
+        if name not in imported and name not in missing:
+            missing.append(name)
+    return missing
+
+
 def unknown_widget_button_properties(source: str) -> list[str]:
     unknown = []
     for name in assigned_properties(widget_button_block(source)):
@@ -123,6 +152,17 @@ class QmlApiTests(unittest.TestCase):
         self.assertNotRegex(widget_button_block(source), r"(?m)^\s*font\.")
         self.assertIn("fontSize:", source)
         self.assertIn("font.bold: true", source)
+        self.assertIn("import qs.Commons as Commons", source)
+        self.assertEqual(undefined_namespaced_references(source), [])
+
+    def test_lint_rejects_commons_without_namespace_import(self) -> None:
+        broken = """
+import qs.Commons
+Item {
+  color: Commons.Color.accent
+}
+"""
+        self.assertIn("Commons", undefined_namespaced_references(broken))
 
     def test_lint_rejects_font_group_on_widget_button(self) -> None:
         broken = """

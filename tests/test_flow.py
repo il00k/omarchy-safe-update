@@ -157,6 +157,20 @@ class FlowTests(unittest.TestCase):
             self.assertNotEqual(resumed.get("phase"), "paused")
             self.assertNotEqual(resumed.get("label"), "Paused")
 
+    def test_notify_detail_is_a_clean_sentence(self) -> None:
+        with TempHome() as env:
+            checker = env.root / "checkupdates"
+            checker.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            checker.chmod(0o755)
+            os.environ["OSU_CHECKUPDATES"] = str(checker)
+            from osu.flow import _held_note
+
+            self.assertEqual(_held_note(1, "plugin"), "1 plugin update is available and stays notify-only.")
+            state = check_now(load(), dry_run=True)
+            self.assertIn("Notify-only is on.", state["detail"])
+            self.assertNotIn("(notify only)", state["detail"])
+            self.assertTrue(state["detail"].endswith("."))
+
     def test_notify_check_does_not_leave_a_retry_pending(self) -> None:
         with TempHome() as env:
             checker = env.root / "checkupdates"

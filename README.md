@@ -53,7 +53,7 @@ omarchy-safe-update status
 omarchy-safe-update check
 ```
 
-On current Omarchy, a Safe Update icon appears on the bar, and **Omarchy Safe Update** appears in the app menu. By default it follows your Omarchy theme colors, shows a text label, and uses a different shape for each state. You can switch to the colorblind-safe blue/orange/gray palette and the other look settings in `[accessibility]` in the config file. See [Bar icon](docs/bar-icon.md).
+On current Omarchy, a Safe Update icon appears on the bar, and **Safe Update** appears in the app menu. By default it follows your Omarchy theme colors, shows a text label, and uses a different shape for each state. You can switch to the colorblind-safe blue/orange/gray palette and the other look settings in `[accessibility]` in the config file. See [Bar icon](docs/bar-icon.md).
 
 If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
 
