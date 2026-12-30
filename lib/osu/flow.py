@@ -36,25 +36,31 @@ def _set(state: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
 
 
 def _held_note(count: int, kind: str) -> str:
-    noun = kind if count == 1 else kind + "s"
-    verb = "is" if count == 1 else "are"
-    stay = "stays" if count == 1 else "stay"
-    return f"{count} {noun} update {verb} available and {stay} notify-only."
+    if count == 1:
+        return f"1 {kind} update is available and stays notify-only."
+    return f"{count} {kind} updates are available and stay notify-only."
 
 
 def _paused(state: dict[str, Any]) -> bool:
     return pause_is_active(state)
 
 
-def _clear_expired_pause(state: dict[str, Any]) -> dict[str, Any]:
+def clear_expired_pause(state: dict[str, Any]) -> dict[str, Any]:
     if state.get("phase") == "paused" and not _paused(state):
-        state["phase"] = "waiting" if state.get("retry_needed") else "idle"
         state["paused_until"] = ""
-        state["label"] = "Waiting" if state.get("retry_needed") else (
-            "Not checked yet" if not state.get("checked") else "No updates"
-        )
-        state["color"] = "orange" if state.get("retry_needed") else "gray"
         state["detail"] = "The pause ended."
+        if state.get("retry_needed"):
+            state["phase"] = "waiting"
+            state["label"] = "Waiting"
+            state["color"] = "orange"
+        elif int(state.get("pending_count") or 0) > 0:
+            state["phase"] = "ready"
+            state["label"] = "Updates ready"
+            state["color"] = "blue"
+        else:
+            state["phase"] = "idle"
+            state["label"] = "Not checked yet" if not state.get("checked") else "No updates"
+            state["color"] = "gray"
         save_state(state)
         timer.sync_retry_timer(bool(state.get("retry_needed")) and state.get("timers_enabled", True))
     return state
@@ -69,7 +75,7 @@ def tick(
     runner: Runner = run,
 ) -> dict[str, Any]:
     with exclusive_lock():
-        state = _clear_expired_pause(load_state())
+        state = clear_expired_pause(load_state())
         if _paused(state):
             return _set(
                 state,
@@ -107,7 +113,7 @@ def tick(
 
 def check_now(cfg: dict[str, Any], *, dry_run: bool = False, runner: Runner = run) -> dict[str, Any]:
     with exclusive_lock():
-        state = _clear_expired_pause(load_state())
+        state = clear_expired_pause(load_state())
         if _paused(state):
             return _set(
                 state,

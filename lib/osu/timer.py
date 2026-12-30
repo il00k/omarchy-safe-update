@@ -144,17 +144,14 @@ def apply_schedule(cfg: dict[str, Any], *, enable: bool = True, runner: Runner =
         enabled = systemctl(["enable", "--now", TIMER], runner)
         if not enabled.ok:
             return False, enabled.stderr.strip() or f"could not enable {TIMER}"
-        from osu.state import load_state
+        from osu.flow import clear_expired_pause
+        from osu.state import exclusive_lock, load_state, pause_is_active, save_state
 
-        from osu.state import pause_is_active, save_state
-
-        state = load_state()
-        state["timers_enabled"] = True
-        if state.get("phase") == "paused" and not pause_is_active(state):
-            state["phase"] = "waiting" if state.get("retry_needed") else "idle"
-            state["paused_until"] = ""
-        save_state(state)
-        sync_retry_timer(bool(state.get("retry_needed")) and not pause_is_active(state), runner)
+        with exclusive_lock():
+            state = clear_expired_pause(load_state())
+            state["timers_enabled"] = True
+            save_state(state)
+            sync_retry_timer(bool(state.get("retry_needed")) and not pause_is_active(state), runner)
     return True, "timer units updated from config"
 
 
@@ -169,11 +166,12 @@ def sync_retry_timer(needed: bool, runner: Runner = run) -> None:
 
 
 def disable_timers(runner: Runner = run) -> None:
-    from osu.state import load_state, save_state
+    from osu.state import exclusive_lock, load_state, save_state
 
-    state = load_state()
-    state["timers_enabled"] = False
-    save_state(state)
+    with exclusive_lock():
+        state = load_state()
+        state["timers_enabled"] = False
+        save_state(state)
     for timer in (TIMER, RETRY_TIMER):
         systemctl(["disable", "--now", timer], runner)
 

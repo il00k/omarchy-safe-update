@@ -166,6 +166,9 @@ class FlowTests(unittest.TestCase):
             from osu.flow import _held_note
 
             self.assertEqual(_held_note(1, "plugin"), "1 plugin update is available and stays notify-only.")
+            self.assertEqual(_held_note(2, "plugin"), "2 plugin updates are available and stay notify-only.")
+            self.assertEqual(_held_note(1, "theme"), "1 theme update is available and stays notify-only.")
+            self.assertEqual(_held_note(2, "theme"), "2 theme updates are available and stay notify-only.")
             state = check_now(load(), dry_run=True)
             self.assertIn("Notify-only is on.", state["detail"])
             self.assertNotIn("(notify only)", state["detail"])

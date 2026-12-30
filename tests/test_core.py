@@ -239,6 +239,33 @@ class TimerTests(unittest.TestCase):
                 if previous is not None:
                     os.environ["OSU_SKIP_SYSTEMCTL"] = previous
 
+    def test_timer_apply_restores_ready_status_after_expired_pause(self) -> None:
+        from datetime import timedelta
+        from osu.state import iso, load_state, save_state, utcnow
+        from osu.timer import apply_schedule
+
+        with TempHome():
+            state = load_state()
+            state.update(
+                {
+                    "phase": "paused",
+                    "label": "Paused",
+                    "color": "gray",
+                    "detail": "Updates are paused.",
+                    "paused_until": iso(utcnow() - timedelta(minutes=1)),
+                    "checked": True,
+                    "pending_count": 2,
+                    "retry_needed": False,
+                }
+            )
+            save_state(state)
+            ok, _ = apply_schedule(load())
+            self.assertTrue(ok)
+            restored = load_state()
+            self.assertEqual(restored["phase"], "ready")
+            self.assertEqual(restored["label"], "Updates ready")
+            self.assertNotIn("paused", restored["detail"].lower())
+
     def test_disabled_timers_stay_disabled_when_a_retry_is_needed(self) -> None:
         from osu.timer import disable_timers, sync_retry_timer
 
