@@ -138,6 +138,7 @@ def _check_and_download(
     risk, note = classify(packages)
     state["packages"] = packages
     state["pending_count"] = count
+    state.pop("category_error", None)
     state["categories"] = {
         key: report.get(key) or report.get(f"{key}_held") or []
         for key in ("system", "aur", "mise", "flatpak", "snap", "firmware", "plugins", "themes", "cleanup")
@@ -255,14 +256,27 @@ def approve(
             for title in state["news"]:
                 print(f"  {title}")
         prompt = "Approve this update? Type yes to continue: "
-        if not assume_yes:
-            ask = confirmer or (lambda text: input(text).strip().lower() in {"y", "yes"})
-            if not ask(prompt):
-                print("Cancelled.")
-                return state
+        _clear_cancel_flag()
+        state["cancel_requested"] = False
+        save_state(state)
+    if not assume_yes:
+        ask = confirmer or (lambda text: input(text).strip().lower() in {"y", "yes"})
+        if not ask(prompt):
+            print("Cancelled.")
+            return load_state()
+    with exclusive_lock():
+        state = load_state()
+        if (
+            _cancel_requested()
+            or state.get("cancel_requested")
+            or state.get("detail") == "Cancelled. Nothing was installed."
+        ):
+            return _cancelled_before_install(state)
+        if state.get("phase") not in {"ready", "waiting", "failed"}:
+            print(state.get("detail") or "Nothing to approve.")
+            return state
         state["approved_at"] = iso()
         state["cancel_requested"] = False
-        _clear_cancel_flag()
         save_state(state)
     return continue_after_approval(cfg, dry_run=dry_run, runner=runner)
 
@@ -432,16 +446,18 @@ def _install(
         print("Starting Omarchy's update. Type your password if asked. This updater never stores it.")
         # No timeout: never kill an update that has already started.
         code = run_passthrough(argv)
-        if code == 0 and not os.environ.get("OSU_OMARCHY_UPDATE"):
-            ok, category_detail = _run_separate_category_updates(cfg, dry_run=False)
-            if not ok:
-                code = 1
-                state["category_error"] = category_detail
+
+    category_error = ""
+    if code == 0 and not dry_run and not os.environ.get("OSU_OMARCHY_UPDATE"):
+        ok, category_detail = _run_separate_category_updates(cfg, dry_run=False)
+        if not ok:
+            category_error = category_detail
 
     if code != 0:
-        detail = state.get("category_error") or f"omarchy update exited with status {code}."
+        detail = f"omarchy update exited with status {code}."
         notify.send(cfg, "Update failed", detail, event="install_failed", runner=runner)
         append_history({"event": "install_failed", "code": code})
+        state.pop("category_error", None)
         return _set(state, phase="failed", color="orange", label="Failed", detail=detail)
 
     _set(state, phase="health", color="orange", label="Checking health", detail="Running health checks.")
@@ -449,9 +465,16 @@ def _install(
     state["health"] = results
     failed = [item for item in results if not item.get("ok")]
     append_history({"event": "health", "failed": [item["name"] for item in failed]})
-    if failed:
-        detail = "Health checks failed: " + ", ".join(item["name"] for item in failed)
-        notify.send(cfg, "Health check failed", detail, event="health_failed", runner=runner)
+    state.pop("category_error", None)
+    if category_error or failed:
+        parts = []
+        if category_error:
+            parts.append(category_error)
+        if failed:
+            parts.append("Health checks failed: " + ", ".join(item["name"] for item in failed))
+        detail = " ".join(parts)
+        event = "health_failed" if failed else "install_failed"
+        notify.send(cfg, "Update needs attention", detail, event=event, runner=runner)
         print(detail)
         print(snapshot.rollback_instructions())
         return _set(
@@ -460,7 +483,7 @@ def _install(
             color="orange",
             label="Needs attention",
             detail=detail + " Rollback is available.",
-            last_result="health_failed",
+            last_result="health_failed" if failed else "category_failed",
         )
     notify.send(cfg, "Update finished", "Health checks passed.", event="done", runner=runner)
     _clear_cancel_flag()

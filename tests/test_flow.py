@@ -188,6 +188,115 @@ class FlowTests(unittest.TestCase):
             self.assertTrue(log.exists())
             self.assertEqual(state["last_result"], "ok")
 
+    def test_cancel_during_approval_prompt_stops_install(self) -> None:
+        with TempHome() as env:
+            mock = env.root / "omarchy-update"
+            log = env.root / "update.log"
+            mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
+            mock.chmod(0o755)
+            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
+            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            cfg = load()
+            cfg["backup"]["require_snapshot"] = False
+            cfg["health"]["network"] = False
+            cfg["health"]["display"] = False
+            cfg["health"]["shell"] = False
+            cfg["health"]["retry_seconds"] = 0
+            cfg["wait"]["enabled"] = False
+            check_now(cfg, dry_run=True)
+
+            def confirmer(_text: str) -> bool:
+                cancel()
+                return True
+
+            state = approve(cfg, assume_yes=False, dry_run=False, confirmer=confirmer)
+            self.assertFalse(log.exists())
+            self.assertIn("Cancelled", state.get("detail", ""))
+
+    def test_category_failure_still_runs_health_checks(self) -> None:
+        from unittest.mock import patch
+
+        with TempHome() as env:
+            bindir = env.root / "bin"
+            bindir.mkdir()
+            omarchy = bindir / "omarchy"
+            omarchy.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            omarchy.chmod(0o755)
+            flatpak = bindir / "flatpak"
+            flatpak.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            flatpak.chmod(0o755)
+            os.environ["PATH"] = f"{bindir}:{os.environ.get('PATH', '')}"
+            os.environ.pop("OSU_OMARCHY_UPDATE", None)
+            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
+            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            cfg = load()
+            cfg["backup"]["require_snapshot"] = False
+            cfg["categories"]["flatpak"] = True
+            cfg["categories"]["snap"] = False
+            cfg["categories"]["plugins"] = False
+            cfg["categories"]["themes"] = False
+            cfg["health"]["network"] = False
+            cfg["health"]["display"] = False
+            cfg["health"]["shell"] = False
+            cfg["health"]["retry_seconds"] = 0
+            cfg["wait"]["enabled"] = False
+            check_now(cfg, dry_run=True)
+            called = {"health": False}
+
+            def fake_health(*_args, **_kwargs):
+                called["health"] = True
+                return [{"name": "network", "ok": True, "detail": "ok"}]
+
+            with patch("osu.flow.health.run_checks", side_effect=fake_health):
+                state = approve(cfg, assume_yes=True, dry_run=False)
+            self.assertTrue(called["health"])
+            self.assertEqual(state["phase"], "failed")
+            self.assertIn("flatpak update", state["detail"])
+            self.assertIn("Rollback", state["detail"])
+
+    def test_stale_category_error_does_not_hide_later_failure(self) -> None:
+        with TempHome() as env:
+            mock = env.root / "omarchy-update"
+            mock.write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
+            mock.chmod(0o755)
+            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
+            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            cfg = load()
+            cfg["backup"]["require_snapshot"] = False
+            cfg["health"]["network"] = False
+            cfg["health"]["display"] = False
+            cfg["health"]["shell"] = False
+            cfg["health"]["retry_seconds"] = 0
+            cfg["wait"]["enabled"] = False
+            check_now(cfg, dry_run=True)
+            state = load_state()
+            state["category_error"] = "flatpak update -y exited with status 1."
+            from osu.state import save_state
+
+            save_state(state)
+            state = approve(cfg, assume_yes=True, dry_run=False)
+            self.assertIn("status 7", state["detail"])
+            self.assertNotIn("flatpak", state["detail"])
+
+    def test_restore_keeps_private_directory_modes(self) -> None:
+        with TempHome() as env:
+            config = xdg_config_home()
+            private = config / "private-app"
+            private.mkdir(parents=True)
+            (private / "secret.txt").write_text("secret\n", encoding="utf-8")
+            os.chmod(private, 0o700)
+            os.chmod(private / "secret.txt", 0o600)
+            create_backup()
+            os.chmod(private, 0o755)
+            restore_config(sorted((env.home / ".local/state/omarchy-safe-update/backups").glob("*.tar.gz"))[-1])
+            self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((private / "secret.txt").stat().st_mode & 0o777, 0o600)
+
     def test_category_update_failure_is_reported(self) -> None:
         from osu.flow import _run_separate_category_updates
         from unittest.mock import patch
