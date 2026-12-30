@@ -291,9 +291,17 @@ class FlowTests(unittest.TestCase):
             (private / "secret.txt").write_text("secret\n", encoding="utf-8")
             os.chmod(private, 0o700)
             os.chmod(private / "secret.txt", 0o600)
-            create_backup()
+            old_umask = os.umask(0o022)
+            try:
+                create_backup()
+            finally:
+                os.umask(old_umask)
             os.chmod(private, 0o755)
-            restore_config(sorted((env.home / ".local/state/omarchy-safe-update/backups").glob("*.tar.gz"))[-1])
+            old_umask = os.umask(0o022)
+            try:
+                restore_config(sorted((env.home / ".local/state/omarchy-safe-update/backups").glob("*.tar.gz"))[-1])
+            finally:
+                os.umask(old_umask)
             self.assertEqual(private.stat().st_mode & 0o777, 0o700)
             self.assertEqual((private / "secret.txt").stat().st_mode & 0o777, 0o600)
 

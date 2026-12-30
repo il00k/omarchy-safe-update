@@ -72,13 +72,19 @@ def restore_config(archive: Path, destination: Path | None = None) -> None:
         tmp_path = Path(tmp)
         with tarfile.open(archive, "r:gz") as tar:
             members = _safe_members(tar, tmp_path)
+            modes = {
+                member.name: member.mode & 0o777
+                for member in members
+                if member.isdir() or member.isfile()
+            }
             tar.extractall(tmp_path, members=members)
         source = tmp_path / "config"
         if not source.is_dir():
             raise OSError("backup archive did not contain the config folder")
         dest_root = dest_root.resolve()
-        _restore_tree(source, dest_root)
-        os.chmod(dest_root, source.stat().st_mode & 0o777)
+        _restore_tree(source, dest_root, modes)
+        root_mode = modes.get("config", 0o700)
+        os.chmod(dest_root, root_mode)
 
 
 def _inside(root: Path, path: Path) -> bool:
@@ -100,10 +106,11 @@ def _prepare_parent(dest_root: Path, target: Path) -> None:
             raise OSError(f"refusing to restore outside the config folder: {target}")
 
 
-def _restore_tree(source: Path, dest_root: Path) -> None:
+def _restore_tree(source: Path, dest_root: Path, modes: dict[str, int]) -> None:
     for item in sorted(source.rglob("*")):
         relative = item.relative_to(source)
         target = dest_root / relative
+        archive_name = f"config/{relative.as_posix()}"
         _prepare_parent(dest_root, target)
         if not _inside(dest_root, target.parent):
             raise OSError(f"refusing to restore outside the config folder: {relative}")
@@ -111,7 +118,7 @@ def _restore_tree(source: Path, dest_root: Path) -> None:
             if target.is_symlink() or target.is_file():
                 target.unlink()
             target.mkdir(exist_ok=True)
-            os.chmod(target, item.stat().st_mode & 0o777)
+            os.chmod(target, modes.get(archive_name, 0o700))
             continue
         if not item.is_file():
             continue
@@ -120,11 +127,12 @@ def _restore_tree(source: Path, dest_root: Path) -> None:
         elif target.is_dir():
             shutil.rmtree(target)
         shutil.copy2(item, target, follow_symlinks=False)
-        os.chmod(target, item.stat().st_mode & 0o777)
+        os.chmod(target, modes.get(archive_name, 0o600))
     # Parents created on the way to a file also need the backup mode.
     for item in sorted(source.rglob("*")):
         if not item.is_dir():
             continue
-        target = dest_root / item.relative_to(source)
+        relative = item.relative_to(source)
+        target = dest_root / relative
         if target.is_dir() and not target.is_symlink():
-            os.chmod(target, item.stat().st_mode & 0o777)
+            os.chmod(target, modes.get(f"config/{relative.as_posix()}", 0o700))
