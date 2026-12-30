@@ -196,6 +196,7 @@ class QmlApiTests(unittest.TestCase):
         self.assertIn("progressFraction", source)
         self.assertIn("size unknown", source)
         self.assertIn("buttonColumn", source)
+        self.assertIn("refreshPending", source)
         self.assertIn("helpOpen", source)
         self.assertIn("helpSections", source)
         self.assertIn("What Safe Update does", source)
