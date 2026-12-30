@@ -26,6 +26,8 @@ BarWidget {
     root.confirming = false
     root.settingsOpen = false
     root.fittedHeight = 0
+    root.fitPending = false
+    root.fitAttempts = 0
   }
 
   function takePopupFocus() {
@@ -105,14 +107,22 @@ BarWidget {
   }
 
   property int fittedHeight: 0
+  property int pendingHeight: 0
+  property int fitAttempts: 0
+  property bool fitPending: false
 
   function fitWindow() {
     if (!root.popupOpen)
       return
     var wanted = Math.round(statusWindow.implicitHeight)
-    if (wanted === root.fittedHeight)
+    if (fitProcess.running) {
+      root.fitPending = true
+      root.pendingHeight = wanted
       return
-    root.fittedHeight = wanted
+    }
+    if (wanted === root.fittedHeight && !root.fitPending)
+      return
+    root.pendingHeight = wanted
     var width = Math.round(statusWindow.width > 0 ? statusWindow.width : statusWindow.implicitWidth)
     fitProcess.command = ["python3", "-c", root.fitScript(width, wanted)]
     fitProcess.running = true
@@ -147,8 +157,12 @@ BarWidget {
       + "if not mon:\n raise SystemExit(0)\n"
       + "x,y=win['at']\n"
       + "w,h=win['size']\n"
-      + "max_y=mon['y']+mon['height']-h\n"
-      + "max_x=mon['x']+mon['width']-w\n"
+      + "scale=float(mon.get('scale') or 1)\n"
+      + "rotated=int(mon.get('transform') or 0)%2==1\n"
+      + "logical_w=int((mon['height'] if rotated else mon['width'])/scale)\n"
+      + "logical_h=int((mon['width'] if rotated else mon['height'])/scale)\n"
+      + "max_x=mon['x']+max(0, logical_w-w)\n"
+      + "max_y=mon['y']+max(0, logical_h-h)\n"
       + "nx=min(max(x, mon['x']), max_x)\n"
       + "ny=min(max(y, mon['y']), max_y)\n"
       + "if (nx,ny)!=(x,y) and not dispatch('hl.dsp.window.move({ window = \"%s\", x = %d, y = %d })' % (window, nx, ny), ['movewindowpixel','exact %d %d,address:%s'%(nx,ny,address)]):\n"
@@ -164,8 +178,25 @@ BarWidget {
       }
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0 && root.actionNote === "")
-        root.actionNote = "Could not resize the Safe Update window."
+      if (exitCode === 0) {
+        root.fittedHeight = root.pendingHeight
+        root.fitAttempts = 0
+        if (root.actionNote.indexOf("Could not resize") === 0 || root.actionNote.indexOf("Could not find the Safe Update") === 0)
+          root.actionNote = ""
+      } else {
+        root.fittedHeight = 0
+        if (root.actionNote === "")
+          root.actionNote = "Could not resize the Safe Update window."
+        if (root.popupOpen && root.fitAttempts < 4) {
+          root.fitAttempts += 1
+          Qt.callLater(root.fitWindow)
+          return
+        }
+      }
+      if (root.fitPending) {
+        root.fitPending = false
+        Qt.callLater(root.fitWindow)
+      }
     }
   }
 
