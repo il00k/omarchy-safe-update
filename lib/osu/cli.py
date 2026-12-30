@@ -7,10 +7,9 @@ import json
 import sys
 from pathlib import Path
 
-from osu import __version__, backup, flow, snapshot
-from osu.atomic import read_json
+from osu import __version__, backup, flow, helper, snapshot, timer
 from osu.config import ConfigError, load
-from osu.paths import config_file, status_file
+from osu.paths import config_file
 from osu.state import load_state, public_status
 
 
@@ -26,11 +25,10 @@ def cmd_status(args: argparse.Namespace) -> int:
     state = load_state()
     status = public_status(state)
     if args.waybar:
-        tooltip = status["detail"] or status["label"]
         payload = {
-            "text": f"{status['label']}",
+            "text": status["label"],
             "class": status["color"] if status["color"] in {"blue", "orange", "gray"} else "gray",
-            "tooltip": tooltip,
+            "tooltip": status["detail"] or status["label"],
             "alt": status["phase"],
         }
         print(json.dumps(payload))
@@ -47,7 +45,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def cmd_tick(args: argparse.Namespace) -> int:
-    flow.tick(_cfg(), dry_run=args.dry_run)
+    flow.tick(_cfg(), dry_run=args.dry_run, scheduled=args.scheduled, retry=args.retry)
     return 0
 
 
@@ -134,6 +132,62 @@ def cmd_open(_args: argparse.Namespace) -> int:
     return flow.open_approval_terminal()
 
 
+def cmd_timer(args: argparse.Namespace) -> int:
+    cfg = _cfg()
+    try:
+        if args.timer_action == "apply":
+            ok, detail = timer.apply_schedule(cfg, enable=not args.no_enable)
+            print(detail)
+            return 0 if ok else 1
+        if args.timer_action == "status":
+            for name, path in timer.unit_paths().items():
+                owned = "ours" if timer.is_managed(path) else ("foreign" if path.exists() else "missing")
+                print(f"{name}: {owned} ({path})")
+            return 0
+        if args.timer_action == "disable":
+            timer.disable_timers()
+            print("Timers disabled.")
+            return 0
+    except FileExistsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 1
+
+
+def cmd_helper(args: argparse.Namespace) -> int:
+    if args.helper_action == "status":
+        path = helper.trusted_helper()
+        print(path if path else "Download helper is not installed.")
+        return 0
+    if args.helper_action == "print-sudoers":
+        print(helper.print_sudoers(), end="")
+        print("# Optional. Review with visudo. Never grant NOPASSWD for omarchy update.")
+        return 0
+    if args.helper_action == "install":
+        source = Path(__file__).resolve().parents[2] / "helpers" / "omarchy-safe-update-download"
+        if not source.is_file():
+            source = Path(__file__).resolve().parents[1] / "helpers" / "omarchy-safe-update-download"
+        data_source = Path.home() / ".local/share/omarchy-safe-update/helpers/omarchy-safe-update-download"
+        if data_source.is_file():
+            source = data_source
+        return helper.install_helper(source, assume_yes=args.yes)
+    if args.helper_action == "uninstall":
+        ok, detail = helper.uninstall_helper()
+        print(detail)
+        return 0 if ok else 1
+    return 1
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    cfg = _cfg()
+    if args.config_action == "show":
+        print(f"mode = {cfg['mode']}")
+        print(f"schedule.on_calendar = {cfg['schedule']['on_calendar']}")
+        print(f"config file: {config_file()}")
+        return 0
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omarchy-safe-update",
@@ -142,8 +196,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    tick = sub.add_parser("tick", help="timer entry: check, download, notify")
+    tick = sub.add_parser("tick", help="timer entry: check, optional download, notify")
     tick.add_argument("--dry-run", action="store_true")
+    tick.add_argument("--scheduled", action="store_true")
+    tick.add_argument("--retry", action="store_true")
     tick.set_defaults(func=cmd_tick)
 
     check = sub.add_parser("check", help="check for updates now")
@@ -186,6 +242,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     opener = sub.add_parser("open", help="open a terminal to approve")
     opener.set_defaults(func=cmd_open)
+
+    timer_parser = sub.add_parser("timer", help="write or inspect systemd user timers")
+    timer_parser.add_argument("timer_action", choices=["apply", "status", "disable"])
+    timer_parser.add_argument("--no-enable", action="store_true")
+    timer_parser.set_defaults(func=cmd_timer)
+
+    helper_parser = sub.add_parser("helper", help="optional download helper")
+    helper_parser.add_argument("helper_action", choices=["status", "install", "uninstall", "print-sudoers"])
+    helper_parser.add_argument("--yes", action="store_true")
+    helper_parser.set_defaults(func=cmd_helper)
+
+    config_parser = sub.add_parser("config", help="show config")
+    config_parser.add_argument("config_action", choices=["show"])
+    config_parser.set_defaults(func=cmd_config)
     return parser
 
 

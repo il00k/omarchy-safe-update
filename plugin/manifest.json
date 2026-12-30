@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.il00k.safe-update",
+  "name": "Safe Update",
+  "version": "0.1.0",
+  "author": "il00k",
+  "license": "MIT",
+  "description": "Shows whether Omarchy updates are waiting, and opens approval on this computer.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Safe Update",
+    "description": "Blue when updates are ready, orange when something needs attention, gray when idle or paused.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

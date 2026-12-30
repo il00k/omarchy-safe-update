@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from helpers import TempHome
+from osu.config import DEFAULTS, load
+from osu.conditions import battery_state, evaluate_wait, metered_state
+from osu.flow import omarchy_update_argv
+from osu.quiet import in_quiet_hours, should_notify
+from osu.risk import classify
+from osu.state import default_state, load_state, public_status
+from osu.timer import MARKER, unmanaged_units, write_units
+from osu.validate import valid_http_url, valid_process
+
+
+class ConfigTests(unittest.TestCase):
+    def test_default_mode_is_notify(self) -> None:
+        self.assertEqual(DEFAULTS["mode"], "notify")
+
+    def test_automatic_mode_is_locked(self) -> None:
+        with TempHome() as env:
+            path = env.home / ".config" / "omarchy-safe-update" / "config.toml"
+            path.parent.mkdir(parents=True)
+            path.write_text('mode = "automatic"\n', encoding="utf-8")
+            with self.assertRaises(Exception):
+                load(path)
+
+    def test_rejects_bad_process_name(self) -> None:
+        with TempHome() as env:
+            path = env.home / ".config" / "omarchy-safe-update" / "config.toml"
+            path.parent.mkdir(parents=True)
+            path.write_text('[wait]\nprocesses = ["bad name"]\n', encoding="utf-8")
+            with self.assertRaises(Exception):
+                load(path)
+
+
+class GuardTests(unittest.TestCase):
+    def test_unknown_battery_waits(self) -> None:
+        with TempHome():
+            os.environ["OSU_POWER_SUPPLY_DIR"] = "/no/such/power"
+            self.assertEqual(battery_state(), "unknown")
+            reasons = evaluate_wait(load())
+            self.assertTrue(any("battery status" in item for item in reasons))
+
+    def test_unknown_metered_waits(self) -> None:
+        with TempHome():
+            os.environ["OSU_METERED"] = "maybe"
+            self.assertEqual(metered_state(), "unknown")
+            reasons = evaluate_wait(load())
+            self.assertTrue(any("metered-network" in item for item in reasons))
+
+    def test_desktop_on_ac_does_not_wait_for_battery(self) -> None:
+        with TempHome():
+            self.assertEqual(battery_state(), "ac")
+
+
+class StatusTests(unittest.TestCase):
+    def test_does_not_say_up_to_date_before_first_check(self) -> None:
+        state = default_state()
+        self.assertEqual(state["label"], "Not checked yet")
+        self.assertFalse(state["checked"])
+        self.assertNotIn("up to date", state["detail"].lower())
+
+    def test_waybar_colors_are_only_blue_orange_gray(self) -> None:
+        status = public_status(default_state())
+        self.assertIn(status["color"], {"blue", "orange", "gray"})
+
+
+class TimerTests(unittest.TestCase):
+    def test_refuses_foreign_unit(self) -> None:
+        with TempHome() as env:
+            unit_dir = env.home / ".config" / "systemd" / "user"
+            unit_dir.mkdir(parents=True)
+            foreign = unit_dir / "omarchy-safe-update.timer"
+            foreign.write_text("[Timer]\nOnCalendar=daily\n", encoding="utf-8")
+            self.assertTrue(unmanaged_units())
+            with self.assertRaises(FileExistsError):
+                write_units(load())
+
+    def test_writes_managed_units_from_schedule(self) -> None:
+        with TempHome() as env:
+            cfg = load()
+            cfg["schedule"]["on_calendar"] = "Sun *-*-* 14:00:00"
+            write_units(cfg)
+            timer = env.home / ".config" / "systemd" / "user" / "omarchy-safe-update.timer"
+            text = timer.read_text(encoding="utf-8")
+            self.assertTrue(text.startswith(MARKER))
+            self.assertIn("OnCalendar=Sun *-*-* 14:00:00", text)
+
+
+class MiscTests(unittest.TestCase):
+    def test_omarchy_update_flags(self) -> None:
+        argv = omarchy_update_argv()
+        self.assertEqual(argv, ["omarchy", "update"])
+        self.assertNotIn("--noconfirm", argv)
+        self.assertNotIn("-y", argv)
+
+    def test_quiet_hours_hold_routine_notices(self) -> None:
+        cfg = load.__defaults__ and DEFAULTS
+        from datetime import datetime
+
+        night = datetime(2026, 12, 30, 23, 0)
+        self.assertTrue(in_quiet_hours(DEFAULTS, night))
+        self.assertFalse(should_notify(DEFAULTS, "ready", night))
+        self.assertTrue(should_notify(DEFAULTS, "health_failed", night))
+
+    def test_risk_and_validators(self) -> None:
+        risk, _ = classify(["linux-omarchy 1.0"])
+        self.assertEqual(risk, "high")
+        self.assertTrue(valid_process("firefox"))
+        self.assertFalse(valid_process("bad name"))
+        self.assertTrue(valid_http_url("https://example.com/health"))
+        self.assertFalse(valid_http_url("file:///etc/passwd"))
+
+
+if __name__ == "__main__":
+    unittest.main()

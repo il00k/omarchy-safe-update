@@ -20,29 +20,45 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-def on_battery(sys_root: Path | None = None) -> bool:
-    root = sys_root or Path("/sys/class/power_supply")
+def battery_state(sys_root: Path | None = None) -> str:
+    """Return ac, battery, none (desktop), or unknown."""
+    root = sys_root or Path(os.environ.get("OSU_POWER_SUPPLY_DIR", "/sys/class/power_supply"))
     if not root.is_dir():
-        return False
+        return "unknown"
     batteries = []
     mains_online = False
-    for entry in root.iterdir():
+    saw_mains = False
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return "unknown"
+    for entry in entries:
         kind = _read_text(entry / "type").lower()
-        if kind == "mains":
+        if kind in {"mains", "usb", "usb_pd", "usb_c"}:
+            saw_mains = True
             online = _read_text(entry / "online")
             if online == "1":
                 mains_online = True
+            elif online not in {"0", "1"}:
+                return "unknown"
         elif kind == "battery":
             batteries.append(entry)
-    if not batteries:
-        return False
     if mains_online:
-        return False
-    for battery in batteries:
-        status = _read_text(battery / "status").lower()
-        if status in {"charging", "full", "not charging"}:
-            return False
-    return True
+        return "ac"
+    if not batteries:
+        return "none" if saw_mains or not entries else "unknown"
+    statuses = [_read_text(battery / "status").lower() for battery in batteries]
+    if any(status == "" for status in statuses):
+        return "unknown"
+    if any(status == "discharging" for status in statuses):
+        return "battery"
+    if all(status in {"charging", "full", "not charging"} for status in statuses):
+        return "ac"
+    return "unknown"
+
+
+def on_battery(sys_root: Path | None = None) -> bool:
+    return battery_state(sys_root) == "battery"
 
 
 def battery_percent(sys_root: Path | None = None) -> int | None:
@@ -61,19 +77,36 @@ def battery_percent(sys_root: Path | None = None) -> int | None:
     return min(values)
 
 
-def metered_network(runner: Runner = run) -> bool:
-    if which("nmcli"):
-        result = runner(["nmcli", "-t", "-f", "GENERAL.METERED", "device", "show"], timeout=8)
-        if result.ok:
-            for line in result.stdout.splitlines():
-                value = line.split(":", 1)[-1].strip().lower()
-                if value in {"yes", "guess-yes"}:
-                    return True
-            return False
+def metered_state(runner: Runner = run) -> str:
+    """Return yes, no, or unknown. Unknown must block a scheduled download or install."""
     env_flag = os.environ.get("OSU_METERED")
     if env_flag is not None:
-        return env_flag.strip() in {"1", "true", "yes"}
-    return False
+        value = env_flag.strip().lower()
+        if value in {"1", "true", "yes"}:
+            return "yes"
+        if value in {"0", "false", "no"}:
+            return "no"
+        return "unknown"
+    override = os.environ.get("OSU_NMCLI")
+    argv = [override] if override else (["nmcli", "-t", "-f", "GENERAL.METERED", "device", "show"] if which("nmcli") else None)
+    if argv is None:
+        return "unknown"
+    result = runner(argv, timeout=8)
+    if not result.ok:
+        return "unknown"
+    saw_value = False
+    for line in result.stdout.splitlines():
+        value = line.split(":", 1)[-1].strip().lower()
+        if not value:
+            continue
+        saw_value = True
+        if value in {"yes", "guess-yes"} or value.startswith("yes"):
+            return "yes"
+    return "no" if saw_value else "unknown"
+
+
+def metered_network(runner: Runner = run) -> bool:
+    return metered_state(runner) == "yes"
 
 
 def fullscreen_app(runner: Runner = run) -> bool:
@@ -140,14 +173,22 @@ def evaluate_wait(
     if not wait.get("enabled", True):
         return reasons
 
-    if wait.get("on_battery") and on_battery(sys_root):
-        minimum = int(wait.get("min_battery_percent") or 0)
-        percent = battery_percent(sys_root)
-        if minimum <= 0 or percent is None or percent < minimum:
-            reasons.append("the computer is on battery")
+    if wait.get("on_battery"):
+        power = battery_state(sys_root)
+        if power == "unknown":
+            reasons.append("battery status could not be determined")
+        elif power == "battery":
+            minimum = int(wait.get("min_battery_percent") or 0)
+            percent = battery_percent(sys_root)
+            if minimum <= 0 or percent is None or percent < minimum:
+                reasons.append("the computer is on battery")
 
-    if wait.get("metered") and metered_network(runner):
-        reasons.append("the network is metered")
+    if wait.get("metered"):
+        metered = metered_state(runner)
+        if metered == "unknown":
+            reasons.append("metered-network status could not be determined")
+        elif metered == "yes":
+            reasons.append("the network is metered")
 
     if wait.get("fullscreen") and fullscreen_app(runner):
         reasons.append("an app is fullscreen")

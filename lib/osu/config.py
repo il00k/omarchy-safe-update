@@ -11,9 +11,12 @@ from osu.paths import config_file
 from osu.validate import valid_http_url, valid_name, valid_port, valid_process
 
 DEFAULTS: dict[str, Any] = {
-    "mode": "approve",
+    "mode": "notify",
     "schedule": {
         "check": "daily",
+        "on_calendar": "*-*-* 09:00:00",
+        "randomized_delay": "15m",
+        "retry_minutes": 15,
         "install_window": "anytime",
         "install_days": ["sun"],
         "install_hour": 14,
@@ -81,6 +84,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 ALLOWED_MODES = {"notify", "download", "approve"}
+ON_CALENDAR_RE = __import__("re").compile(r"^[A-Za-z0-9*: ,./_-]{3,80}$")
 CATEGORY_KEYS = tuple(DEFAULTS["categories"].keys())
 
 
@@ -248,6 +252,18 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     )
     cfg["later"]["phone_approval"] = False
     cfg["later"]["multi_machine"] = False
+    schedule = cfg["schedule"]
+    calendar = schedule.get("on_calendar", DEFAULTS["schedule"]["on_calendar"])
+    if not isinstance(calendar, str) or not ON_CALENDAR_RE.fullmatch(calendar):
+        raise ConfigError("schedule.on_calendar is not a valid systemd calendar expression")
+    schedule["on_calendar"] = calendar
+    delay = schedule.get("randomized_delay", "15m")
+    if not isinstance(delay, str) or not delay or len(delay) > 16:
+        raise ConfigError("schedule.randomized_delay must be a short systemd time span")
+    schedule["randomized_delay"] = delay
+    schedule["retry_minutes"] = _as_int(
+        schedule.get("retry_minutes", 15), "schedule.retry_minutes", 5, 180
+    )
     return cfg
 
 

@@ -255,3 +255,13 @@ def combined_update_blocked(cfg: dict[str, Any], report: dict[str, Any]) -> list
 
 def pending_install_packages(report: dict[str, Any]) -> list[str]:
     return list(report.get("system") or [])
+
+
+def pending_count(cfg: dict[str, Any], report: dict[str, Any]) -> int:
+    """Count every enabled category, not just repo packages."""
+    total = len(report.get("system") or [])
+    cats = cfg["categories"]
+    for key in ("aur", "mise", "flatpak", "snap"):
+        if cats.get(key):
+            total += len(report.get(key) or [])
+    return total

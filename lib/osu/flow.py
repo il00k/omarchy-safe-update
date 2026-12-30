@@ -1,14 +1,12 @@
-"""Update flow: check, download, approve, wait, backup, omarchy update, health."""
+"""Update flow: check, optional download, approve, wait, backup, omarchy update, health."""
 
 from __future__ import annotations
 
 import os
-import sys
 from datetime import timedelta
 from typing import Any, Callable
 
 from osu import backup, check, conditions, download, health, notify, omakeel, snapshot
-from osu.config import bundled_categories_off
 from osu.paths import ensure_private_dir, state_dir
 from osu.risk import classify
 from osu.runner import Result, run, run_passthrough, which
@@ -40,7 +38,14 @@ def _paused(state: dict[str, Any]) -> bool:
     return False
 
 
-def tick(cfg: dict[str, Any], *, dry_run: bool = False, runner: Runner = run) -> dict[str, Any]:
+def tick(
+    cfg: dict[str, Any],
+    *,
+    dry_run: bool = False,
+    scheduled: bool = False,
+    retry: bool = False,
+    runner: Runner = run,
+) -> dict[str, Any]:
     with exclusive_lock():
         state = load_state()
         if _paused(state):
@@ -51,8 +56,29 @@ def tick(cfg: dict[str, Any], *, dry_run: bool = False, runner: Runner = run) ->
                 label="Paused",
                 detail="Updates are paused.",
             )
+        if retry and not state.get("retry_needed") and state.get("phase") != "waiting":
+            return state
         if state.get("phase") == "waiting" and state.get("approved_at"):
             return _continue_waiting(cfg, state, dry_run=dry_run, runner=runner)
+        if scheduled or retry:
+            blocked = _guard_reasons(cfg, runner)
+            if blocked:
+                notify.send(
+                    cfg,
+                    "Update check waiting",
+                    "Waiting: " + "; ".join(blocked),
+                    event="waiting",
+                    runner=runner,
+                )
+                return _set(
+                    state,
+                    phase="waiting" if state.get("checked") else "idle",
+                    color="orange",
+                    label="Waiting",
+                    detail="Waiting: " + "; ".join(blocked),
+                    waiting_for=blocked,
+                    retry_needed=True,
+                )
         return _check_and_download(cfg, state, dry_run=dry_run, runner=runner)
 
 
@@ -60,6 +86,28 @@ def check_now(cfg: dict[str, Any], *, dry_run: bool = False, runner: Runner = ru
     with exclusive_lock():
         state = load_state()
         return _check_and_download(cfg, state, dry_run=dry_run, runner=runner)
+
+
+def _guard_reasons(cfg: dict[str, Any], runner: Runner) -> list[str]:
+    reasons = []
+    wait = cfg["wait"]
+    if wait.get("on_battery"):
+        power = conditions.battery_state()
+        if power == "unknown":
+            reasons.append("battery status could not be determined")
+        elif power == "battery":
+            reasons.append("the computer is on battery")
+    if wait.get("metered"):
+        metered = conditions.metered_state(runner)
+        if metered == "unknown":
+            reasons.append("metered-network status could not be determined")
+        elif metered == "yes":
+            reasons.append("the network is metered")
+    min_free = float(cfg["disk"]["min_free_gb"])
+    disk_path = os.environ.get("OSU_DISK_PATH", "/")
+    if conditions.disk_free_gb(disk_path) < min_free:
+        reasons.append(f"disk space is under {int(min_free)} GB")
+    return reasons
 
 
 def _check_and_download(
@@ -72,24 +120,32 @@ def _check_and_download(
     _set(state, phase="checking", color="gray", label="Checking", detail="Looking for updates.")
     report = check.collect(cfg, runner)
     packages = check.pending_install_packages(report)
+    count = check.pending_count(cfg, report)
     blocked = check.combined_update_blocked(cfg, report)
     held_notes = []
     if report.get("firmware_held"):
         held_notes.append(f"{len(report['firmware_held'])} firmware update(s) available (notify only)")
     if report.get("plugins_held"):
         held_notes.append("plugin updates are notify only")
+    extra_bits = []
+    if cfg["categories"].get("aur") and report.get("aur"):
+        extra_bits.append(f"{len(report['aur'])} AUR")
+    if cfg["categories"].get("mise") and report.get("mise"):
+        extra_bits.append(f"{len(report['mise'])} dev tool")
     risk, note = classify(packages)
     state["packages"] = packages
+    state["pending_count"] = count
     state["categories"] = {
         key: report.get(key) or report.get(f"{key}_held") or []
         for key in ("system", "aur", "mise", "flatpak", "snap", "firmware", "plugins", "cleanup")
     }
     state["news"] = report.get("news") or []
     state["last_check"] = iso()
+    state["checked"] = True
     state["risk"] = risk
-    append_history({"event": "check", "count": len(packages), "dry_run": dry_run})
+    append_history({"event": "check", "count": count, "dry_run": dry_run})
 
-    if report.get("errors") and not packages:
+    if report.get("errors") and count == 0:
         notify.send(cfg, "Update check failed", report["errors"][0], event="check_failed", runner=runner)
         return _set(
             state,
@@ -97,9 +153,10 @@ def _check_and_download(
             color="orange",
             label="Check failed",
             detail=report["errors"][0],
+            retry_needed=True,
         )
 
-    if not packages and not held_notes:
+    if count == 0 and not held_notes:
         return _set(
             state,
             phase="idle",
@@ -107,30 +164,29 @@ def _check_and_download(
             label="No updates",
             detail="This computer is up to date.",
             waiting_for=[],
+            retry_needed=False,
         )
 
     download_note = ""
+    retry_needed = False
     if packages and cfg.get("mode") in {"download", "approve"}:
-        wait_reasons = []
-        if cfg["wait"].get("metered") and conditions.metered_network(runner):
-            wait_reasons.append("the network is metered")
+        wait_reasons = _guard_reasons(cfg, runner)
         if wait_reasons:
             download_note = "Download waiting: " + "; ".join(wait_reasons)
+            retry_needed = True
         else:
             ok, download_note = download.download_system(packages, runner=runner, dry_run=dry_run)
             if ok:
                 state["last_download"] = iso()
+            elif cfg.get("mode") == "download":
+                notify.send(cfg, "Download skipped", download_note, event="check_failed", runner=runner)
+                retry_needed = "sudo -n" in download_note or "helper" in download_note
             else:
-                notify.send(cfg, "Download failed", download_note, event="check_failed", runner=runner)
-                return _set(
-                    state,
-                    phase="failed",
-                    color="orange",
-                    label="Download failed",
-                    detail=download_note,
-                )
+                download_note = download_note + " The update can still be installed later."
 
     detail_parts = [note]
+    if extra_bits:
+        detail_parts.append("Also pending: " + ", ".join(extra_bits) + ".")
     if blocked:
         detail_parts.extend(blocked)
     detail_parts.extend(held_notes)
@@ -138,26 +194,24 @@ def _check_and_download(
         detail_parts.append(download_note)
     if state["news"]:
         detail_parts.append("Arch news is available; read it before updating.")
-    label = "Updates ready" if packages else "Notices"
-    color = "orange" if risk in {"medium", "high"} or blocked or state["news"] else "blue"
-    if not packages:
+    if cfg.get("mode") == "notify":
+        detail_parts.append("Notify-only is on. Approve when you want Omarchy to install.")
+    label = "Updates ready" if count else "Notices"
+    color = "orange" if risk in {"medium", "high"} or blocked or state["news"] or retry_needed else "blue"
+    if count == 0:
         color = "gray"
         label = "No system updates"
-    notify.send(
-        cfg,
-        label,
-        " ".join(detail_parts)[:300],
-        event="ready",
-        runner=runner,
-    )
+    notify.send(cfg, label, " ".join(detail_parts)[:300], event="ready", runner=runner)
     return _set(
         state,
-        phase="ready" if packages else "idle",
+        phase="ready" if count else "idle",
         color=color,
         label=label,
         detail=" ".join(detail_parts),
         waiting_for=[],
         cancel_requested=False,
+        retry_needed=retry_needed,
+        pending_count=count,
     )
 
 
@@ -173,6 +227,9 @@ def approve(
         state = load_state()
         if _paused(state):
             print("Updates are paused.")
+            return state
+        if not state.get("checked"):
+            print("No check has run yet. Run: omarchy-safe-update check")
             return state
         if state.get("phase") not in {"ready", "waiting", "failed"}:
             print(state.get("detail") or "Nothing to approve.")
@@ -238,6 +295,7 @@ def _continue_waiting(
             approved_at="",
             waiting_for=[],
             cancel_requested=False,
+            retry_needed=False,
         )
     if _approval_expired(cfg, state):
         return _set(
@@ -247,6 +305,7 @@ def _continue_waiting(
             label="Updates ready",
             detail="Approval expired. Approve again when you are ready.",
             approved_at="",
+            retry_needed=False,
         )
     reasons = conditions.evaluate_wait(cfg, runner=runner)
     blocked = check.combined_update_blocked(
@@ -272,8 +331,17 @@ def _continue_waiting(
             label="Waiting",
             detail="Waiting: " + "; ".join(reasons),
             waiting_for=reasons,
+            retry_needed=True,
         )
     return _install(cfg, state, dry_run=dry_run, runner=runner)
+
+
+def omarchy_update_argv() -> list[str]:
+    """Current Omarchy accepts `omarchy update` and `omarchy update -y`, not --noconfirm."""
+    override = os.environ.get("OSU_OMARCHY_UPDATE")
+    if override:
+        return [override]
+    return ["omarchy", "update"]
 
 
 def _install(
@@ -323,15 +391,12 @@ def _install(
         detail="Omarchy's own update is running. Type your password in that window.",
         backup_id=backup_id,
         waiting_for=[],
+        retry_needed=False,
     )
     append_history({"event": "install_start", "backup_id": backup_id, "dry_run": dry_run})
 
-    update_cmd = os.environ.get("OSU_OMARCHY_UPDATE")
-    if update_cmd:
-        argv = [update_cmd]
-    elif which("omarchy"):
-        argv = ["omarchy", "update"]
-    else:
+    argv = omarchy_update_argv()
+    if argv != [os.environ.get("OSU_OMARCHY_UPDATE")] and not which("omarchy") and not os.environ.get("OSU_OMARCHY_UPDATE"):
         detail = "omarchy update was not found."
         return _set(state, phase="failed", color="orange", label="Failed", detail=detail)
 
@@ -340,6 +405,7 @@ def _install(
         code = 0
     else:
         print("Starting Omarchy's update. Type your password if asked. This updater never stores it.")
+        # No timeout: never kill an update that has already started.
         code = run_passthrough(argv)
 
     if code != 0:
@@ -374,9 +440,11 @@ def _install(
         label="No updates",
         detail="The last update finished and health checks passed.",
         packages=[],
+        pending_count=0,
         approved_at="",
         last_result="ok",
         waiting_for=[],
+        retry_needed=False,
     )
 
 
@@ -387,16 +455,16 @@ def cancel() -> dict[str, Any]:
             print("Omarchy's update has already started and cannot be cancelled from here.")
             return state
         if state.get("phase") in {"waiting", "ready"}:
-            state["cancel_requested"] = True
-            state["approved_at"] = ""
             return _set(
                 state,
-                phase="ready" if state.get("packages") else "idle",
-                color="blue" if state.get("packages") else "gray",
-                label="Updates ready" if state.get("packages") else "No updates",
+                phase="ready" if state.get("pending_count") else "idle",
+                color="blue" if state.get("pending_count") else "gray",
+                label="Updates ready" if state.get("pending_count") else "No updates",
                 detail="Cancelled. Nothing was installed.",
                 waiting_for=[],
+                approved_at="",
                 cancel_requested=False,
+                retry_needed=False,
             )
         print("Nothing to cancel.")
         return state
@@ -423,12 +491,18 @@ def pause(until: str = "") -> dict[str, Any]:
 def resume() -> dict[str, Any]:
     with exclusive_lock():
         state = load_state()
+        label = "Not checked yet" if not state.get("checked") else "No updates"
+        detail = (
+            "Updates resumed. The next check will look for new packages."
+            if state.get("checked")
+            else "Updates resumed. No check has run yet."
+        )
         return _set(
             state,
             phase="idle",
             color="gray",
-            label="No updates",
-            detail="Updates resumed. The next check will look for new packages.",
+            label=label,
+            detail=detail,
             paused_until="",
         )
 

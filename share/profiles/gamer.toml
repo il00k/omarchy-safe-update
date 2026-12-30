@@ -1,0 +1,12 @@
+# Gamer: wait while a game or launcher is busy. Firmware stays notify-only.
+mode = "notify"
+
+[categories]
+firmware = false
+themes = false
+
+[wait]
+on_battery = true
+metered = true
+fullscreen = true
+processes = ["steam", "lutris", "obs"]

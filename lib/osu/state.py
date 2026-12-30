@@ -51,8 +51,11 @@ def default_state() -> dict[str, Any]:
         "schema": 1,
         "phase": "idle",
         "color": "gray",
-        "label": "No updates",
-        "detail": "Nothing waiting.",
+        "label": "Not checked yet",
+        "detail": "No check has run yet.",
+        "checked": False,
+        "retry_needed": False,
+        "pending_count": 0,
         "risk": "none",
         "packages": [],
         "categories": {},
@@ -101,7 +104,8 @@ def public_status(state: dict[str, Any]) -> dict[str, Any]:
         "detail": state.get("detail", ""),
         "risk": state.get("risk", "none"),
         "waiting_for": list(state.get("waiting_for") or []),
-        "package_count": len(state.get("packages") or []),
+        "package_count": int(state.get("pending_count") or len(state.get("packages") or [])),
+        "checked": bool(state.get("checked")),
         "updated_at": state.get("updated_at", ""),
     }
 

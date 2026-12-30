@@ -1,0 +1,8 @@
+# Single laptop: notify only, wait on battery, metered networks, and fullscreen apps.
+mode = "notify"
+
+[wait]
+on_battery = true
+metered = true
+fullscreen = true
+processes = []
