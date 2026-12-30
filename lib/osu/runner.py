@@ -220,6 +220,8 @@ def run_passthrough(
                     typed = b""
                 if typed:
                     os.write(fd, typed)
+                else:
+                    stdin_fd = None
             if fd not in ready:
                 continue
             try:

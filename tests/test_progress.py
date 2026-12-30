@@ -108,6 +108,26 @@ class ProgressTests(unittest.TestCase):
             self.assertEqual(progress["label"], "Idle")
             self.assertEqual(progress["activity"], "idle")
 
+    def test_passthrough_stops_watching_closed_stdin(self) -> None:
+        script = (
+            "import sys\n"
+            "sys.path.insert(0, %r)\n"
+            "from osu.runner import run_passthrough\n"
+            "code = run_passthrough([sys.executable, '-c', 'import time; time.sleep(0.3)'], on_line=lambda _line: None)\n"
+            "raise SystemExit(code)\n"
+        ) % str(ROOT / "lib")
+        started = __import__("time").monotonic()
+        result = __import__("subprocess").run(
+            [sys.executable, "-c", script],
+            stdin=__import__("subprocess").DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        elapsed = __import__("time").monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(elapsed, 3)
+
     def test_streaming_timeout_stops_a_hung_command(self) -> None:
         started = __import__("time").monotonic()
         result = run_streaming(
