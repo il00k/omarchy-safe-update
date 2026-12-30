@@ -29,6 +29,7 @@ The installer:
 - does not install the optional download helper
 - rescans the Omarchy plugin list and enables the bar widget, and prints the error if that fails
 - adds **Safe Update** to the app menu, with its own icon
+- adds a Hyprland rule so the status window floats and opens in the center of the screen
 
 After install, make sure `~/.local/bin` is on your path, then:
 

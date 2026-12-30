@@ -31,9 +31,32 @@ BarWidget {
     Qt.callLater(function() {
       if (!root.popupOpen)
         return
-      root.forceActiveFocus()
-      popupKeys.forceActiveFocus()
+      statusKeys.forceActiveFocus()
     })
+  }
+
+  function statusTitle() {
+    var state = root.iconState()
+    if (state === "error")
+      return "Error"
+    if (state === "retry")
+      return "Retry pending"
+    if (state === "updates")
+      return "Updates available"
+    if (root.statusData && root.statusData.label === "Not checked yet")
+      return "Not checked yet"
+    return "Up to date"
+  }
+
+  function lastCheckedText() {
+    var raw = root.statusData && root.statusData.last_check ? String(root.statusData.last_check) : ""
+    if (!raw)
+      return "Last checked: not yet"
+    return "Last checked: " + raw.replace("T", " ").replace("+00:00", " UTC")
+  }
+
+  function bodySize() {
+    return root.look().large_text ? Math.round(Style.font.body * 1.2) : Style.font.body
   }
 
   onPopupOpenChanged: {
@@ -362,18 +385,24 @@ BarWidget {
     }
   }
 
-  PopupCard {
-    id: popup
-    anchorItem: root
-    bar: root.bar
-    owner: root
-    open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(360))
-    contentHeight: popup.fittedContentHeight(column.implicitHeight, Style.space(560))
+  FloatingWindow {
+    id: statusWindow
+    visible: root.popupOpen
+    title: "Omarchy Safe Update"
+    color: Commons.Color.popups.background
+    implicitWidth: 560
+    implicitHeight: Math.min(680, Math.max(420, column.implicitHeight + 36))
+    minimumSize: Qt.size(480, 360)
+    onVisibleChanged: {
+      if (visible)
+        root.takePopupFocus()
+    }
+    onClosed: root.close()
 
     FocusScope {
-      id: popupKeys
+      id: statusKeys
       anchors.fill: parent
+      anchors.margins: 18
       focus: root.popupOpen
       Keys.onEscapePressed: root.close()
 
@@ -388,23 +417,44 @@ BarWidget {
       Column {
         id: column
         width: scroller.width
-        spacing: Style.space(8)
+        spacing: Style.space(12)
 
-        Text {
-          textFormat: Text.PlainText
-          text: "Safe Update"
-          color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
+        Item {
+          id: dragHeader
           width: parent.width
+          height: titleText.implicitHeight + 8
+          Text {
+            id: titleText
+            textFormat: Text.PlainText
+            text: "Safe Update"
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: root.look().large_text ? Math.round(Style.font.subtitle * 1.15) : Style.font.subtitle
+            font.bold: true
+            anchors.verticalCenter: parent.verticalCenter
+          }
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.SizeAllCursor
+            onPressed: statusWindow.startSystemMove()
+          }
         }
         Text {
           textFormat: Text.PlainText
-          text: root.iconGlyph() + "  " + (root.statusData && root.statusData.label ? root.statusData.label : "Not checked yet")
+          text: root.iconGlyph() + "  " + root.statusTitle()
           color: Commons.Color.popups.text
           font.family: Style.font.family
-          font.pixelSize: Style.font.body
+          font.pixelSize: root.bodySize()
+          font.bold: true
+          width: parent.width
+          wrapMode: Text.Wrap
+        }
+        Text {
+          textFormat: Text.PlainText
+          text: root.lastCheckedText()
+          color: Commons.Color.popups.text
+          font.family: Style.font.family
+          font.pixelSize: root.bodySize()
           width: parent.width
           wrapMode: Text.Wrap
         }
@@ -413,7 +463,7 @@ BarWidget {
           text: root.statusData && root.statusData.detail ? root.statusData.detail : ""
           color: Commons.Color.popups.text
           font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
+          font.pixelSize: root.bodySize()
           width: parent.width
           wrapMode: Text.Wrap
         }
@@ -431,7 +481,7 @@ BarWidget {
           text: root.systemLines()
           color: Commons.Color.popups.text
           font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
+          font.pixelSize: root.bodySize()
           width: parent.width
           wrapMode: Text.Wrap
         }
@@ -449,7 +499,7 @@ BarWidget {
           text: root.pluginLines()
           color: Commons.Color.popups.text
           font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
+          font.pixelSize: root.bodySize()
           width: parent.width
           wrapMode: Text.Wrap
         }
@@ -596,39 +646,52 @@ BarWidget {
           }
         }
 
-        Flow {
+        Column {
           width: parent.width
-          spacing: Style.space(6)
-          Button {
-            text: "Check now"
-            foreground: Commons.Color.popups.text
-            onClicked: {
-              root.actionNote = "Checking…"
-              checkProcess.running = true
+          spacing: Style.space(8)
+          Flow {
+            width: parent.width
+            spacing: Style.space(8)
+            Button {
+              text: "Check"
+              foreground: Commons.Color.popups.text
+              onClicked: {
+                root.actionNote = "Checking…"
+                checkProcess.running = true
+              }
+            }
+            Button {
+              text: "Update / Approve"
+              foreground: Commons.Color.popups.text
+              enabled: root.canApprove()
+              opacity: enabled ? 1 : 0.5
+              onClicked: {
+                root.settingsOpen = false
+                root.confirming = true
+              }
+            }
+            Button {
+              text: "Settings"
+              foreground: Commons.Color.popups.text
+              onClicked: {
+                root.confirming = false
+                root.settingsOpen = !root.settingsOpen
+              }
             }
           }
-          Button {
-            text: "Update / Approve"
-            foreground: Commons.Color.popups.text
-            enabled: root.canApprove()
-            opacity: enabled ? 1 : 0.5
-            onClicked: {
-              root.settingsOpen = false
-              root.confirming = true
+          Flow {
+            width: parent.width
+            spacing: Style.space(8)
+            Button {
+              text: "Quit"
+              foreground: Commons.Color.popups.text
+              onClicked: root.close()
             }
-          }
-          Button {
-            text: "Settings"
-            foreground: Commons.Color.popups.text
-            onClicked: {
-              root.confirming = false
-              root.settingsOpen = !root.settingsOpen
+            Button {
+              text: "Close"
+              foreground: Commons.Color.popups.text
+              onClicked: root.close()
             }
-          }
-          Button {
-            text: "Close"
-            foreground: Commons.Color.popups.text
-            onClicked: root.close()
           }
         }
       }

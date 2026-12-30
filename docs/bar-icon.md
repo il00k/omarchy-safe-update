@@ -19,17 +19,20 @@ Turn on `accessibility.color_palette = "colorblind-safe"` if you also want blue,
 
 ## Status window
 
-Left-click the icon to open the status popup. It stays open until you choose **Close** or press Esc. It does not need Tk or any other extra package.
+Left-click the icon to open the status window in the center of the screen. Drag the title bar to move it. It stays open until you choose **Close** or **Quit**, or press Esc. It does not need Tk or any other extra package.
 
-The popup shows:
+The installer adds a Hyprland window rule so that window floats and opens centered. The rule matches class `org.quickshell` and title `Omarchy Safe Update`. The uninstaller removes that rule.
 
-- the current state in words
+The window shows:
+
+- a status line: Up to date, Updates available, Retry pending, or Error, with the matching icon
+- the last check time
 - pending system updates, by package name
 - pending plugin updates, by plugin name
-- **Check now**
+- **Check**
 - **Update / Approve**, with a confirm step
 - **Settings**: one mode choice among Notify only, Approve, and Download, plus the schedule time and the accessibility toggles
-- **Close**
+- **Quit** and **Close**
 
 A failed settings save is shown in the popup. The schedule buttons move the check by one hour or 15 minutes and keep any weekday or other calendar constraint already in the schedule.
 

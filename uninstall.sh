@@ -76,6 +76,50 @@ elif [[ -e $ICON_FILE ]]; then
   LEFTOVER+=("$ICON_FILE")
 fi
 
+HYPR_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
+LUA_RULE="$HYPR_DIR/omarchy-safe-update.lua"
+CONF_RULE="$HYPR_DIR/omarchy-safe-update.conf"
+if [[ -f $LUA_RULE ]] && grep -q "Managed by omarchy-safe-update" "$LUA_RULE"; then
+  rm -f -- "$LUA_RULE"
+elif [[ -e $LUA_RULE ]]; then
+  LEFTOVER+=("$LUA_RULE")
+fi
+if [[ -f $CONF_RULE ]] && grep -q "Managed by omarchy-safe-update" "$CONF_RULE"; then
+  rm -f -- "$CONF_RULE"
+elif [[ -e $CONF_RULE ]]; then
+  LEFTOVER+=("$CONF_RULE")
+fi
+remove_marked_block() {
+  local path="$1"
+  local begin="$2"
+  local end="$3"
+  if [[ -f $path && ! -L $path ]] && grep -q -- "$begin" "$path"; then
+    python3 - "$path" "$begin" "$end" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+begin, end = sys.argv[2], sys.argv[3]
+lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+kept = []
+skip = False
+for line in lines:
+    if line.strip() == begin:
+        skip = True
+        continue
+    if skip and line.strip() == end:
+        skip = False
+        continue
+    if not skip:
+        kept.append(line)
+path.write_text("".join(kept), encoding="utf-8")
+PY
+  fi
+}
+remove_marked_block "$HYPR_DIR/hyprland.lua" "-- BEGIN omarchy-safe-update" "-- END omarchy-safe-update"
+remove_marked_block "$HYPR_DIR/hyprland.conf" "# BEGIN omarchy-safe-update" "# END omarchy-safe-update"
+if command -v hyprctl >/dev/null 2>&1; then
+  hyprctl reload >/dev/null 2>&1 || true
+fi
+
 if [[ -d $PREFIX && -f $PREFIX/.osu-owned ]]; then
   rm -rf -- "$PREFIX"
 fi

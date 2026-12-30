@@ -26,3 +26,4 @@ First version of Omarchy Safe Update.
 - Queued settings saves start again after the previous save process has fully stopped, including when the command fails to start.
 - A settings save keeps the real exit code even if the process reports that it has stopped before the exit signal arrives.
 - The popup action buttons wrap so Close stays inside the popup, including with larger text. Mode is one choice among Notify only, Approve, and Download.
+- The status view is a centered floating window. Drag the title to move it. The installer adds a Hyprland rule for that window, and the uninstaller removes the rule.

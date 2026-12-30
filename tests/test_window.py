@@ -45,6 +45,7 @@ class StatusPayloadTests(unittest.TestCase):
             self.assertEqual(payload["glyph"], "▲")
             self.assertEqual(payload["mode"], "notify")
             self.assertIn("schedule", payload)
+            self.assertIn("last_check", payload)
             self.assertEqual(public_status(state)["retry_needed"], False)
 
 

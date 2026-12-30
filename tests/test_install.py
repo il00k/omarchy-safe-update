@@ -44,6 +44,19 @@ class InstallTests(unittest.TestCase):
             self.assertIn("Terminal=false", desktop_text)
             self.assertIn(str(icon), desktop_text)
             self.assertIn("X-Omarchy-Safe-Update=true", desktop_text)
+            hypr = home / ".config" / "hypr"
+            hypr.mkdir(parents=True, exist_ok=True)
+            (hypr / "hyprland.lua").write_text('require("hypr.bindings")\n', encoding="utf-8")
+            again = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(again.returncode, 0, again.stderr + again.stdout)
+            lua_rule = hypr / "omarchy-safe-update.lua"
+            self.assertTrue(lua_rule.is_file())
+            self.assertIn("Omarchy Safe Update", lua_rule.read_text(encoding="utf-8"))
+            lua_main = (hypr / "hyprland.lua").read_text(encoding="utf-8")
+            self.assertEqual(lua_main.count('require("hypr.omarchy-safe-update")'), 1)
+            third = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(third.returncode, 0, third.stderr + third.stdout)
+            self.assertEqual((hypr / "hyprland.lua").read_text(encoding="utf-8").count('require("hypr.omarchy-safe-update")'), 1)
             menu = subprocess.run([str(binary), "menu"], env=env, input="4\n", capture_output=True, text=True)
             self.assertEqual(menu.returncode, 0, menu.stderr)
             self.assertIn("Not checked yet", menu.stdout)
@@ -60,6 +73,8 @@ class InstallTests(unittest.TestCase):
             self.assertFalse(binary.exists())
             self.assertFalse(desktop.exists())
             self.assertFalse(icon.exists())
+            self.assertFalse((home / ".config" / "hypr" / "omarchy-safe-update.lua").exists())
+            self.assertNotIn("omarchy-safe-update", (home / ".config" / "hypr" / "hyprland.lua").read_text(encoding="utf-8"))
 
     def test_first_install_rescans_then_enables_widget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -119,6 +119,7 @@ def public_status(state: dict[str, Any]) -> dict[str, Any]:
         "categories": dict(state.get("categories") or {}),
         "retry_needed": bool(state.get("retry_needed")),
         "checked": bool(state.get("checked")),
+        "last_check": state.get("last_check", ""),
         "updated_at": state.get("updated_at", ""),
     }
 

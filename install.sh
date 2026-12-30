@@ -167,6 +167,53 @@ if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 fi
 
+install_window_rule() {
+  local hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
+  local lua_rule="$hypr_dir/omarchy-safe-update.lua"
+  local conf_rule="$hypr_dir/omarchy-safe-update.conf"
+  local lua_main="$hypr_dir/hyprland.lua"
+  local conf_main="$hypr_dir/hyprland.conf"
+  local marker_begin="-- BEGIN omarchy-safe-update"
+  local marker_end="-- END omarchy-safe-update"
+  mkdir -p -- "$hypr_dir"
+  if [[ -f $lua_rule && ! -L $lua_rule ]] && ! grep -q "Managed by omarchy-safe-update" "$lua_rule"; then
+    echo "Refusing to overwrite $lua_rule because this installer does not own it." >&2
+    return 1
+  fi
+  if [[ -L $lua_rule ]]; then
+    rm -f -- "$lua_rule"
+  fi
+  cat >"$lua_rule" <<'EOF'
+-- Managed by omarchy-safe-update. Do not edit; reinstall to restore.
+-- Float and center the Safe Update status window.
+o.window({ class = "^org.quickshell$", title = "^Omarchy Safe Update$" }, { float = true, center = true, size = { 560, 520 } })
+EOF
+  if [[ -L $conf_rule ]]; then
+    rm -f -- "$conf_rule"
+  fi
+  cat >"$conf_rule" <<'EOF'
+# Managed by omarchy-safe-update. Do not edit; reinstall to restore.
+windowrulev2 = float, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
+windowrulev2 = center, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
+windowrulev2 = size 560 520, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
+EOF
+  if [[ -f $lua_main && ! -L $lua_main ]]; then
+    if ! grep -q 'require("hypr.omarchy-safe-update")' "$lua_main"; then
+      printf '\n%s\nrequire("hypr.omarchy-safe-update")\n%s\n' "$marker_begin" "$marker_end" >>"$lua_main"
+    fi
+  elif [[ -f $conf_main && ! -L $conf_main && ! -f $lua_main ]]; then
+    if ! grep -q 'omarchy-safe-update.conf' "$conf_main"; then
+      printf '\n# BEGIN omarchy-safe-update\nsource = %s\n# END omarchy-safe-update\n' "$conf_rule" >>"$conf_main"
+    fi
+  fi
+  if command -v hyprctl >/dev/null 2>&1; then
+    hyprctl reload >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+install_window_rule
+
 widget_status=0
 if [[ -d ${XDG_CONFIG_HOME:-$HOME/.config}/omarchy ]]; then
   refuse_foreign "$PLUGIN_DIR"
