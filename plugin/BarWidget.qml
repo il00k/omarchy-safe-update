@@ -507,18 +507,32 @@ BarWidget {
             font.pixelSize: Style.font.body
             font.bold: true
           }
-          Button {
-            text: root.statusData && root.statusData.mode === "notify" ? "Notify only: on" : "Notify only: off"
-            foreground: Commons.Color.popups.text
-            onClicked: {
-              var next = (root.statusData && root.statusData.mode === "notify") ? "approve" : "notify"
-              root.saveSetting("mode", next)
-            }
+          Text {
+            textFormat: Text.PlainText
+            text: "Mode"
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            width: parent.width
           }
-          Button {
-            text: root.statusData && root.statusData.mode === "download" ? "Download mode: on" : "Download mode: off"
-            foreground: Commons.Color.popups.text
-            onClicked: root.saveSetting("mode", root.statusData && root.statusData.mode === "download" ? "approve" : "download")
+          Flow {
+            width: parent.width
+            spacing: Style.space(6)
+            Button {
+              text: root.statusData && root.statusData.mode === "notify" ? "Notify only ✓" : "Notify only"
+              foreground: Commons.Color.popups.text
+              onClicked: root.saveSetting("mode", "notify")
+            }
+            Button {
+              text: root.statusData && root.statusData.mode === "approve" ? "Approve ✓" : "Approve"
+              foreground: Commons.Color.popups.text
+              onClicked: root.saveSetting("mode", "approve")
+            }
+            Button {
+              text: root.statusData && root.statusData.mode === "download" ? "Download ✓" : "Download"
+              foreground: Commons.Color.popups.text
+              onClicked: root.saveSetting("mode", "download")
+            }
           }
           Text {
             textFormat: Text.PlainText
@@ -528,7 +542,8 @@ BarWidget {
             font.pixelSize: Style.font.body
             width: parent.width
           }
-          Row {
+          Flow {
+            width: parent.width
             spacing: Style.space(6)
             Button {
               text: "Hour -"
@@ -581,7 +596,8 @@ BarWidget {
           }
         }
 
-        Row {
+        Flow {
+          width: parent.width
           spacing: Style.space(6)
           Button {
             text: "Check now"

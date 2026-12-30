@@ -25,3 +25,4 @@ First version of Omarchy Safe Update.
 - The bar widget uses Quickshell `IpcHandler`, not `ShellIpc`, so it can load on current Omarchy releases. Settings saves queue overlapping clicks, keep custom schedule constraints, and restore timer units if applying a new schedule fails.
 - Queued settings saves start again after the previous save process has fully stopped, including when the command fails to start.
 - A settings save keeps the real exit code even if the process reports that it has stopped before the exit signal arrives.
+- The popup action buttons wrap so Close stays inside the popup, including with larger text. Mode is one choice among Notify only, Approve, and Download.

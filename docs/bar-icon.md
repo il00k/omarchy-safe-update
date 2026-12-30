@@ -28,7 +28,7 @@ The popup shows:
 - pending plugin updates, by plugin name
 - **Check now**
 - **Update / Approve**, with a confirm step
-- **Settings**: notify-only, download mode, schedule time, and the accessibility toggles
+- **Settings**: one mode choice among Notify only, Approve, and Download, plus the schedule time and the accessibility toggles
 - **Close**
 
 A failed settings save is shown in the popup. The schedule buttons move the check by one hour or 15 minutes and keep any weekday or other calendar constraint already in the schedule.

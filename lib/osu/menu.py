@@ -46,31 +46,34 @@ def show_settings(input_fn: InputFn = input) -> None:
         print(f"accessibility.color_palette = {access['color_palette']}")
         print(f"accessibility.high_contrast = {str(access['high_contrast']).lower()}")
         print(f"accessibility.reduced_motion = {str(access['reduced_motion']).lower()}")
-        print("1) Toggle notify-only")
-        print("2) Toggle download mode")
-        print("3) Change schedule")
-        print("4) Toggle colorblind-safe accents")
-        print("5) Back")
+        print("1) Notify only")
+        print("2) Approve")
+        print("3) Download")
+        print("4) Change schedule")
+        print("5) Toggle colorblind-safe accents")
+        print("6) Back")
         try:
-            choice = input_fn("Choose 1 to 5: ").strip()
+            choice = input_fn("Choose 1 to 6: ").strip()
         except EOFError:
             print()
             return
         try:
             if choice == "1":
-                save_values({"mode": "approve" if cfg["mode"] == "notify" else "notify"})
+                save_values({"mode": "notify"})
             elif choice == "2":
-                save_values({"mode": "approve" if cfg["mode"] == "download" else "download"})
+                save_values({"mode": "approve"})
             elif choice == "3":
+                save_values({"mode": "download"})
+            elif choice == "4":
                 value = input_fn("Schedule, for example *-*-* 09:00:00: ").strip()
                 save_values({"schedule.on_calendar": value})
-            elif choice == "4":
+            elif choice == "5":
                 nxt = "theme" if access["color_palette"] == "colorblind-safe" else "colorblind-safe"
                 save_values({"accessibility.color_palette": nxt})
-            elif choice in {"5", "q", "back"}:
+            elif choice in {"6", "q", "back"}:
                 return
             else:
-                print("Choose 1 to 5.")
+                print("Choose 1 to 6.")
         except (ConfigError, ValueError) as exc:
             print(f"Settings were not saved: {exc}")
 

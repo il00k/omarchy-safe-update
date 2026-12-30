@@ -147,6 +147,22 @@ class ConfigSetTests(unittest.TestCase):
                 save_values({"mode": "approve", "accessibility.color_palette": "neon"})
             self.assertEqual(load()["mode"], "notify")
 
+    def test_download_mode_can_return_to_notify(self) -> None:
+        from osu.config import save_values
+        from osu.menu import show_settings
+        from osu.paths import config_file
+
+        with TempHome():
+            save_values({"mode": "download"})
+            self.assertEqual(load()["mode"], "download")
+            save_values({"mode": "notify"})
+            self.assertEqual(load()["mode"], "notify")
+            self.assertIn('mode = "notify"', config_file().read_text(encoding="utf-8"))
+
+            answers = iter(["3", "1", "6"])
+            show_settings(lambda _prompt: next(answers))
+            self.assertEqual(load()["mode"], "notify")
+
     def test_config_set_cli(self) -> None:
         with TempHome():
             os.environ["OSU_SKIP_SYSTEMCTL"] = "1"
