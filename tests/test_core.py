@@ -368,6 +368,34 @@ class TimerTests(unittest.TestCase):
             self.assertEqual(restored["phase"], "ready")
             self.assertNotEqual(restored["label"], "Waiting")
 
+    def test_expired_pause_keeps_a_deferred_check_waiting(self) -> None:
+        from osu.flow import clear_expired_pause, pause
+        from osu.state import load_state, save_state
+
+        with TempHome():
+            state = load_state()
+            state.update(
+                {
+                    "phase": "waiting",
+                    "label": "Waiting",
+                    "color": "orange",
+                    "detail": "Waiting: on battery",
+                    "waiting_for": ["on battery"],
+                    "checked": True,
+                    "retry_needed": True,
+                    "approved_at": "",
+                }
+            )
+            save_state(state)
+            pause("1d")
+            paused = load_state()
+            paused["paused_until"] = "2000-01-01T00:00:00+00:00"
+            save_state(paused)
+            restored = clear_expired_pause(load_state())
+            self.assertEqual(restored["phase"], "waiting")
+            self.assertEqual(restored["label"], "Waiting")
+            self.assertIn("battery", restored["detail"])
+
     def test_failed_timer_apply_keeps_timers_disabled(self) -> None:
         from osu.paths import timers_disabled_flag
         from osu.timer import apply_schedule, disable_timers
@@ -387,6 +415,43 @@ class TimerTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertIn("enable failed", detail)
                 self.assertTrue(timers_disabled_flag().is_file())
+            finally:
+                if previous is not None:
+                    os.environ["OSU_SKIP_SYSTEMCTL"] = previous
+
+    def test_timer_apply_disables_again_if_state_lock_fails_after_enable(self) -> None:
+        from unittest.mock import patch
+        from osu.paths import timers_disabled_flag
+        from osu.timer import apply_schedule, disable_timers
+
+        calls: list[list[str]] = []
+
+        def runner(argv, timeout=20):
+            calls.append(list(argv))
+            from osu.runner import Result
+
+            return Result(list(argv), 0, "", "")
+
+        with TempHome():
+            previous = os.environ.pop("OSU_SKIP_SYSTEMCTL", None)
+            try:
+                disable_timers(runner)
+                calls.clear()
+                real_lock = __import__("osu.state", fromlist=["exclusive_lock"]).exclusive_lock
+                seen = {"count": 0}
+
+                def flaky_lock(timeout=30):
+                    seen["count"] += 1
+                    if seen["count"] > 1:
+                        raise TimeoutError("another omarchy-safe-update run is in progress")
+                    return real_lock(timeout)
+
+                with patch("osu.state.exclusive_lock", flaky_lock):
+                    ok, detail = apply_schedule(load(), runner=runner)
+                self.assertFalse(ok)
+                self.assertIn("in progress", detail)
+                self.assertTrue(timers_disabled_flag().is_file())
+                self.assertIn(["systemctl", "--user", "disable", "--now", "omarchy-safe-update.timer"], calls)
             finally:
                 if previous is not None:
                     os.environ["OSU_SKIP_SYSTEMCTL"] = previous

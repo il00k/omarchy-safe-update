@@ -51,7 +51,7 @@ def clear_expired_pause(state: dict[str, Any]) -> dict[str, Any]:
         saved = state.pop("paused_from", None)
         if isinstance(saved, dict) and saved.get("phase") in {"ready", "waiting", "failed", "idle"}:
             restored_phase = saved["phase"]
-            if restored_phase == "waiting" and not state.get("approved_at"):
+            if restored_phase == "waiting" and saved.get("approved_at"):
                 restored_phase = "ready" if int(state.get("pending_count") or 0) > 0 else "idle"
                 state["phase"] = restored_phase
                 state["label"] = "Updates ready" if restored_phase == "ready" else "No updates"
@@ -59,6 +59,8 @@ def clear_expired_pause(state: dict[str, Any]) -> dict[str, Any]:
                     "blue" if restored_phase == "ready" else "gray"
                 )
                 state["detail"] = "The pause ended. Approve again when you want Omarchy to install."
+                state["waiting_for"] = []
+                state["retry_needed"] = False
             else:
                 state["phase"] = restored_phase
                 state["label"] = saved.get("label") or state.get("label")
@@ -672,6 +674,7 @@ def pause(until: str = "") -> dict[str, Any]:
                 "color": state.get("color"),
                 "detail": state.get("detail"),
                 "last_result": state.get("last_result"),
+                "approved_at": state.get("approved_at"),
             }
         return _set(
             state,

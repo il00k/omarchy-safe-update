@@ -167,6 +167,8 @@ def apply_schedule(cfg: dict[str, Any], *, enable: bool = True, runner: Runner =
                 save_state(state)
                 timers_disabled_flag().unlink(missing_ok=True)
         except TimeoutError:
+            systemctl(["disable", "--now", TIMER], runner)
+            systemctl(["disable", "--now", RETRY_TIMER], runner)
             return False, "another omarchy-safe-update run is in progress"
         sync_retry_timer(retry_needed, runner)
     return True, "timer units updated from config"
