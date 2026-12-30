@@ -12,9 +12,11 @@ BarWidget {
   readonly property string statePath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy-safe-update/status.json"
   readonly property string progressPath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy-safe-update/progress.json"
   readonly property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy-safe-update/config.toml"
-  readonly property color colorblindBlue: "#2F80ED"
-  readonly property color colorblindOrange: "#E8833A"
-  readonly property color colorblindGray: "#8A8F98"
+  readonly property color colorblindBlue: "#56B4E9"
+  readonly property color colorblindOrange: "#E69F00"
+  readonly property color colorblindVermillion: "#D55E00"
+  readonly property color colorblindTeal: "#009E73"
+  readonly property color colorblindGray: "#949BA4"
 
   property var statusData: null
   property bool popupOpen: false
@@ -147,9 +149,72 @@ BarWidget {
     return "Last checked: " + Qt.formatDate(when, "MMM d") + " " + clock
   }
 
+  function titleSize() {
+    return root.look().large_text ? 24 : 21
+  }
+
+  function sectionTitleSize() {
+    return root.look().large_text ? 19 : 17
+  }
+
   function bodySize() {
     var base = Math.max(Style.font.body, 15)
     return root.look().large_text ? Math.round(base * 1.15) : base
+  }
+
+  function smallSize() {
+    return Math.max(13, root.bodySize() - 2)
+  }
+
+  function primaryTextColor() {
+    if (root.look().high_contrast)
+      return Qt.lighter(Commons.Color.popups.text, 1.18)
+    return Commons.Color.popups.text
+  }
+
+  function secondaryTextColor() {
+    var base = root.primaryTextColor()
+    return Qt.rgba(base.r, base.g, base.b, root.look().high_contrast ? 0.92 : 0.78)
+  }
+
+  function accentColor() {
+    if (root.look().color_palette === "colorblind-safe")
+      return root.colorblindBlue
+    return Commons.Color.accent
+  }
+
+  function surfaceFill() {
+    var fg = Commons.Color.foreground
+    return Qt.rgba(fg.r, fg.g, fg.b, root.look().high_contrast ? 0.09 : 0.045)
+  }
+
+  function subtleSurfaceFill() {
+    var fg = Commons.Color.foreground
+    return Qt.rgba(fg.r, fg.g, fg.b, root.look().high_contrast ? 0.06 : 0.025)
+  }
+
+  function surfaceBorder() {
+    var fg = Commons.Color.foreground
+    return Qt.rgba(fg.r, fg.g, fg.b, root.look().high_contrast ? 0.48 : 0.14)
+  }
+
+  function dividerColor() {
+    var fg = Commons.Color.foreground
+    return Qt.rgba(fg.r, fg.g, fg.b, root.look().high_contrast ? 0.34 : 0.12)
+  }
+
+  function modeLabel() {
+    var mode = root.statusData && root.statusData.mode ? String(root.statusData.mode) : "notify"
+    if (mode === "approve") return "Approve"
+    if (mode === "download") return "Download"
+    return "Notify only"
+  }
+
+  function modeSummary() {
+    var mode = root.statusData && root.statusData.mode ? String(root.statusData.mode) : "notify"
+    if (mode === "approve") return "Downloads ahead of time when the helper is installed, then waits for your approval."
+    if (mode === "download") return "Downloads packages ahead of time and still waits for your approval to install."
+    return "Checks on schedule and notifies you without downloading or installing."
   }
 
   function statusColor() {
@@ -165,7 +230,7 @@ BarWidget {
 
   function headlineColor() {
     if (root.look().high_contrast)
-      return Commons.Color.popups.text
+      return root.primaryTextColor()
     return root.statusColor()
   }
 
@@ -497,6 +562,59 @@ BarWidget {
     return lines.join("\n")
   }
 
+  function progressRows() {
+    var info = root.progressInfo()
+    var items = info.items || []
+    var rows = []
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      var checking = info.activity === "checking"
+      var stateLabel = checking ? ((item.state === "queued" || item.state === "downloading") ? "pending" : String(item.state || "pending")) : String(item.state || "queued")
+      var meta = ""
+      if (!checking) {
+        var size = item.size ? String(item.size) : "size unknown"
+        if (item.percent !== null && item.percent !== undefined && stateLabel !== "done")
+          meta = size + " · " + item.percent + "%"
+        else
+          meta = size
+      }
+      rows.push({
+        name: checking ? ("Checking " + String(item.name).toLowerCase()) : String(item.name),
+        meta: meta,
+        state: stateLabel
+      })
+    }
+    return rows
+  }
+
+  function progressStateGlyph(stateLabel) {
+    if (stateLabel === "done") return "✓"
+    if (stateLabel === "failed") return "■"
+    if (stateLabel === "downloading" || stateLabel === "installing") return "▲"
+    return "◆"
+  }
+
+  function progressStateColor(stateLabel) {
+    var cb = root.look().color_palette === "colorblind-safe"
+    if (stateLabel === "failed")
+      return cb ? root.colorblindVermillion : Commons.Color.urgent
+    if (stateLabel === "downloading" || stateLabel === "installing")
+      return cb ? root.colorblindBlue : Commons.Color.accent
+    if (stateLabel === "done")
+      return cb ? root.colorblindTeal : Commons.Color.accent
+    return cb ? root.colorblindOrange : Commons.Color.warning
+  }
+
+  function legendEntries() {
+    var cb = root.look().color_palette === "colorblind-safe"
+    return [
+      { glyph: "●", label: "Up to date", tint: cb ? root.colorblindGray : root.foregroundColor() },
+      { glyph: "▲", label: "Updates", tint: cb ? root.colorblindBlue : Commons.Color.accent },
+      { glyph: "◆", label: "Retry", tint: cb ? root.colorblindOrange : Commons.Color.warning },
+      { glyph: "■", label: "Error", tint: cb ? root.colorblindVermillion : Commons.Color.urgent }
+    ]
+  }
+
   function foregroundColor() {
     if (root.bar && root.bar.barForeground)
       return root.bar.barForeground
@@ -533,7 +651,8 @@ BarWidget {
       return root.foregroundColor()
     var state = root.iconState()
     if (state === "updates") return root.colorblindBlue
-    if (state === "retry" || state === "error") return root.colorblindOrange
+    if (state === "retry") return root.colorblindOrange
+    if (state === "error") return root.colorblindVermillion
     return root.colorblindGray
   }
 
@@ -557,25 +676,53 @@ BarWidget {
     return lines.join("\n")
   }
 
-  function systemLines() {
+  function systemItems() {
     var data = root.statusData || {}
     var phase = data.phase || ""
     var packages = data.packages || []
     if (packages.length === 0 && (phase === "ready" || phase === "waiting" || phase === "failed" || phase === "installing" || phase === "health"))
       packages = (data.categories && data.categories.system) ? data.categories.system : []
-    return root.listed(packages, "No system updates are listed.")
+    return packages || []
+  }
+
+  function pluginItems() {
+    var data = root.statusData || {}
+    return (data.categories && data.categories.plugins) ? data.categories.plugins : []
+  }
+
+  function themeItems() {
+    var data = root.statusData || {}
+    return (data.categories && data.categories.themes) ? data.categories.themes : []
+  }
+
+  function cardRows(items) {
+    if (!items || items.length === 0)
+      return []
+    var rows = []
+    var limit = Math.min(items.length, 12)
+    for (var i = 0; i < limit; i++) {
+      var raw = String(items[i])
+      var splitAt = raw.indexOf(" ")
+      if (splitAt > 0 && raw.indexOf("->") > splitAt)
+        rows.push({ name: raw.substring(0, splitAt), detail: raw.substring(splitAt + 1), more: false })
+      else
+        rows.push({ name: raw, detail: "", more: false })
+    }
+    if (items.length > limit)
+      rows.push({ name: "… and " + (items.length - limit) + " more", detail: "", more: true })
+    return rows
+  }
+
+  function systemLines() {
+    return root.listed(root.systemItems(), "No system updates are listed.")
   }
 
   function pluginLines() {
-    var data = root.statusData || {}
-    var plugins = (data.categories && data.categories.plugins) ? data.categories.plugins : []
-    return root.listed(plugins, "No plugin updates are listed.")
+    return root.listed(root.pluginItems(), "No plugin updates are listed.")
   }
 
   function themeLines() {
-    var data = root.statusData || {}
-    var themes = (data.categories && data.categories.themes) ? data.categories.themes : []
-    return root.listed(themes, "No theme updates are listed.")
+    return root.listed(root.themeItems(), "No theme updates are listed.")
   }
 
   function hasThemeUpdates() {
@@ -845,32 +992,76 @@ BarWidget {
     property bool quiet: false
     property bool chosen: false
     property bool actionEnabled: true
+    property bool alignLeft: false
+    property bool showCheck: false
     signal clicked()
-    implicitWidth: Math.max(88, labelText.implicitWidth + 24)
-    implicitHeight: 36
+    readonly property color accentTone: root.accentColor()
+    readonly property bool highContrast: root.look().high_contrast
+    implicitWidth: Math.max(88, labelRow.implicitWidth + 28)
+    implicitHeight: Math.max(36, labelText.implicitHeight + 16)
     radius: 8
-    opacity: actionEnabled ? 1 : 0.45
+    opacity: actionEnabled ? 1 : 0.42
+    scale: actionMouse.pressed && action.actionEnabled && !root.look().reduced_motion ? 0.985 : 1
     color: {
       if (action.quiet)
-        return actionMouse.containsMouse && actionEnabled ? Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.16) : "transparent"
-      if (action.primary)
-        return Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, actionMouse.containsMouse && actionEnabled ? 0.42 : 0.28)
+        return actionMouse.containsMouse && actionEnabled ? Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.12) : "transparent"
+      if (action.primary && actionEnabled)
+        return Qt.rgba(action.accentTone.r, action.accentTone.g, action.accentTone.b, actionMouse.pressed ? 0.42 : (actionMouse.containsMouse ? 0.34 : (highContrast ? 0.30 : 0.22)))
       if (action.chosen)
-        return Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-      return actionMouse.containsMouse && actionEnabled ? Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.12) : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.06)
+        return Qt.rgba(action.accentTone.r, action.accentTone.g, action.accentTone.b, actionMouse.containsMouse && actionEnabled ? 0.28 : (highContrast ? 0.26 : 0.18))
+      return actionMouse.containsMouse && actionEnabled
+        ? Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, highContrast ? 0.18 : 0.11)
+        : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, highContrast ? 0.09 : 0.045)
     }
-    border.width: action.quiet ? 0 : 1
-    border.color: action.primary || action.chosen ? Commons.Color.accent : Commons.Color.popups.border
-    Text {
-      id: labelText
-      anchors.centerIn: parent
-      text: action.label
-      textFormat: Text.PlainText
-      color: Commons.Color.popups.text
-      font.family: Style.font.family
-      font.pixelSize: root.bodySize()
-      font.bold: action.primary || action.chosen
-      font.underline: action.quiet && actionMouse.containsMouse && action.actionEnabled
+    border.width: action.quiet ? 0 : ((action.primary && actionEnabled) || action.chosen ? (highContrast ? 2 : 1) : 1)
+    border.color: {
+      if ((action.primary && actionEnabled) || action.chosen)
+        return action.accentTone
+      if (actionMouse.containsMouse && actionEnabled)
+        return Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, highContrast ? 0.65 : 0.32)
+      return root.surfaceBorder()
+    }
+    Behavior on color { ColorAnimation { duration: root.look().reduced_motion ? 0 : Style.duration(120) } }
+    Behavior on scale { NumberAnimation { duration: root.look().reduced_motion ? 0 : Style.duration(100) } }
+    Rectangle {
+      visible: action.alignLeft && action.chosen && !action.quiet
+      anchors.left: parent.left
+      anchors.leftMargin: 4
+      anchors.verticalCenter: parent.verticalCenter
+      width: 3
+      height: parent.height - 14
+      radius: 2
+      color: action.accentTone
+    }
+    Row {
+      id: labelRow
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.left: action.alignLeft ? parent.left : undefined
+      anchors.leftMargin: action.alignLeft ? (action.chosen ? 14 : 12) : 0
+      anchors.horizontalCenter: action.alignLeft ? undefined : parent.horizontalCenter
+      spacing: 6
+      Text {
+        visible: action.showCheck && action.chosen
+        textFormat: Text.PlainText
+        text: "✓"
+        color: action.highContrast ? root.primaryTextColor() : action.accentTone
+        font.family: Style.font.family
+        font.pixelSize: root.smallSize()
+        font.bold: true
+        anchors.verticalCenter: parent.verticalCenter
+      }
+      Text {
+        id: labelText
+        text: action.label
+        textFormat: Text.PlainText
+        color: action.quiet ? root.secondaryTextColor() : root.primaryTextColor()
+        font.family: Style.font.family
+        font.pixelSize: root.bodySize()
+        font.bold: (action.primary && action.actionEnabled) || action.chosen
+        font.underline: action.quiet && actionMouse.containsMouse && action.actionEnabled
+        elide: Text.ElideRight
+        anchors.verticalCenter: parent.verticalCenter
+      }
     }
     MouseArea {
       id: actionMouse
@@ -879,6 +1070,159 @@ BarWidget {
       cursorShape: action.actionEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
       enabled: action.actionEnabled
       onClicked: action.clicked()
+    }
+  }
+
+  component UpdateCard: Rectangle {
+    id: card
+    property string heading: ""
+    property var items: []
+    property string emptyText: ""
+    readonly property var rows: root.cardRows(card.items)
+    readonly property bool hasItems: card.items && card.items.length > 0
+    width: parent.width
+    radius: 10
+    color: root.surfaceFill()
+    border.width: root.look().high_contrast ? 1.5 : 1
+    border.color: root.surfaceBorder()
+    implicitHeight: cardColumn.implicitHeight + 22
+    height: visible ? implicitHeight : 0
+    Column {
+      id: cardColumn
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.leftMargin: 14
+      anchors.rightMargin: 14
+      anchors.topMargin: 11
+      spacing: 8
+      Item {
+        width: parent.width
+        implicitHeight: Math.max(cardTitle.implicitHeight, countBadge.implicitHeight)
+        height: implicitHeight
+        Text {
+          id: cardTitle
+          anchors.left: parent.left
+          anchors.right: countBadge.left
+          anchors.rightMargin: 10
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          text: card.heading
+          color: root.primaryTextColor()
+          font.family: Style.font.family
+          font.pixelSize: root.bodySize()
+          font.bold: true
+          elide: Text.ElideRight
+        }
+        Rectangle {
+          id: countBadge
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          radius: 999
+          implicitWidth: countText.implicitWidth + 14
+          implicitHeight: countText.implicitHeight + 6
+          width: implicitWidth
+          height: implicitHeight
+          color: card.hasItems
+            ? Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.28 : 0.16)
+            : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, root.look().high_contrast ? 0.14 : 0.07)
+          border.width: 1
+          border.color: card.hasItems ? root.accentColor() : root.surfaceBorder()
+          Text {
+            id: countText
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: card.hasItems ? (card.items.length + " waiting") : "None"
+            color: card.hasItems ? (root.look().high_contrast ? root.primaryTextColor() : root.accentColor()) : root.secondaryTextColor()
+            font.family: Style.font.family
+            font.pixelSize: root.smallSize()
+            font.bold: card.hasItems
+          }
+        }
+      }
+      Rectangle {
+        visible: card.hasItems
+        width: parent.width
+        height: 1
+        color: root.dividerColor()
+      }
+      Text {
+        visible: !card.hasItems
+        textFormat: Text.PlainText
+        text: card.emptyText
+        color: root.secondaryTextColor()
+        font.family: Style.font.family
+        font.pixelSize: root.bodySize()
+        width: parent.width
+        wrapMode: Text.Wrap
+      }
+      Column {
+        visible: card.hasItems
+        width: parent.width
+        spacing: 5
+        Repeater {
+          model: card.rows
+          Column {
+            id: pkgRow
+            width: parent.width
+            spacing: 2
+            TextMetrics {
+              id: nameMeasure
+              font.family: Style.font.family
+              font.pixelSize: root.bodySize()
+              font.bold: !modelData.more && modelData.detail !== ""
+              text: modelData.name
+            }
+            TextMetrics {
+              id: detailMeasure
+              font.family: Style.font.family
+              font.pixelSize: root.smallSize()
+              text: modelData.detail
+            }
+            readonly property bool stacked: modelData.detail !== "" && (nameMeasure.advanceWidth + detailMeasure.advanceWidth + 20 > pkgRow.width)
+            Item {
+              width: parent.width
+              implicitHeight: Math.max(pkgName.implicitHeight, pkgDetailInline.visible ? pkgDetailInline.implicitHeight : 0)
+              height: implicitHeight
+              Text {
+                id: pkgName
+                anchors.left: parent.left
+                anchors.right: pkgDetailInline.visible ? pkgDetailInline.left : parent.right
+                anchors.rightMargin: pkgDetailInline.visible ? 12 : 0
+                anchors.top: parent.top
+                textFormat: Text.PlainText
+                text: modelData.name
+                color: modelData.more ? root.secondaryTextColor() : root.primaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                font.bold: !modelData.more && modelData.detail !== ""
+                wrapMode: Text.Wrap
+              }
+              Text {
+                id: pkgDetailInline
+                visible: modelData.detail !== "" && !pkgRow.stacked
+                anchors.right: parent.right
+                anchors.verticalCenter: pkgName.verticalCenter
+                textFormat: Text.PlainText
+                text: modelData.detail
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+              }
+            }
+            Text {
+              visible: modelData.detail !== "" && pkgRow.stacked
+              width: parent.width
+              textFormat: Text.PlainText
+              text: modelData.detail
+              color: root.secondaryTextColor()
+              font.family: Style.font.family
+              font.pixelSize: root.smallSize()
+              wrapMode: Text.Wrap
+            }
+          }
+        }
+      }
     }
   }
 
@@ -908,12 +1252,17 @@ BarWidget {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        implicitHeight: 64
+        implicitHeight: 58
         height: implicitHeight
+
+        Rectangle {
+          anchors.fill: parent
+          color: root.subtleSurfaceFill()
+        }
 
         Row {
           anchors.left: parent.left
-          anchors.leftMargin: 20
+          anchors.leftMargin: 18
           anchors.verticalCenter: parent.verticalCenter
           spacing: 12
           Image {
@@ -927,18 +1276,70 @@ BarWidget {
           Text {
             textFormat: Text.PlainText
             text: "Safe Update"
-            color: Commons.Color.popups.text
+            color: root.primaryTextColor()
             font.family: Style.font.family
-            font.pixelSize: root.look().large_text ? 26 : 22
+            font.pixelSize: root.titleSize()
             font.bold: true
             anchors.verticalCenter: parent.verticalCenter
           }
         }
+
+        Rectangle {
+          anchors.right: parent.right
+          anchors.rightMargin: 18
+          anchors.verticalCenter: parent.verticalCenter
+          radius: 999
+          implicitWidth: modeBadgeRow.implicitWidth + 18
+          implicitHeight: modeBadgeRow.implicitHeight + 8
+          width: implicitWidth
+          height: implicitHeight
+          color: root.surfaceFill()
+          border.width: 1
+          border.color: root.surfaceBorder()
+          Row {
+            id: modeBadgeRow
+            anchors.centerIn: parent
+            spacing: 6
+            Text {
+              textFormat: Text.PlainText
+              text: "Mode:"
+              color: root.secondaryTextColor()
+              font.family: Style.font.family
+              font.pixelSize: root.smallSize()
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: root.modeLabel()
+              color: root.primaryTextColor()
+              font.family: Style.font.family
+              font.pixelSize: root.smallSize()
+              font.bold: true
+            }
+          }
+        }
+
+        Rectangle {
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          height: 1
+          color: root.dividerColor()
+        }
+
         MouseArea {
           anchors.fill: parent
           cursorShape: Qt.SizeAllCursor
           onPressed: statusWindow.startSystemMove()
         }
+      }
+
+      Rectangle {
+        id: sidebarBackdrop
+        anchors.left: parent.left
+        anchors.right: paneDivider.left
+        anchors.top: headerBar.bottom
+        anchors.bottom: parent.bottom
+        color: root.subtleSurfaceFill()
       }
 
       Column {
@@ -947,12 +1348,13 @@ BarWidget {
         anchors.top: headerBar.bottom
         anchors.bottom: parent.bottom
         anchors.leftMargin: 16
-        anchors.topMargin: 8
+        anchors.topMargin: 14
         anchors.bottomMargin: 16
-        width: 188
+        width: 196
         spacing: 8
         ActionButton {
           width: parent.width
+          alignLeft: true
           label: "Check"
           onClicked: {
             root.actionNote = "Checking…"
@@ -963,6 +1365,7 @@ BarWidget {
         }
         ActionButton {
           width: parent.width
+          alignLeft: true
           label: "Update / Approve"
           primary: true
           actionEnabled: root.canApprove()
@@ -972,8 +1375,14 @@ BarWidget {
             root.confirming = true
           }
         }
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: root.dividerColor()
+        }
         ActionButton {
           width: parent.width
+          alignLeft: true
           label: "Settings"
           chosen: root.settingsOpen
           onClicked: {
@@ -984,6 +1393,7 @@ BarWidget {
         }
         ActionButton {
           width: parent.width
+          alignLeft: true
           label: "Help"
           chosen: root.helpOpen
           onClicked: {
@@ -992,27 +1402,45 @@ BarWidget {
             root.helpOpen = !root.helpOpen
           }
         }
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: root.dividerColor()
+        }
         ActionButton {
           width: parent.width
+          alignLeft: true
           label: "Close"
           onClicked: root.close()
         }
         ActionButton {
           width: parent.width
+          alignLeft: true
           label: "Quit"
           quiet: true
           onClicked: root.close()
         }
       }
 
+      Rectangle {
+        id: paneDivider
+        anchors.left: buttonColumn.right
+        anchors.leftMargin: 14
+        anchors.top: headerBar.bottom
+        anchors.bottom: parent.bottom
+        width: 1
+        color: root.dividerColor()
+      }
+
       Flickable {
         id: scroller
-        anchors.left: buttonColumn.right
+        anchors.left: paneDivider.right
         anchors.right: parent.right
         anchors.top: headerBar.bottom
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 16
+        anchors.leftMargin: 18
         anchors.rightMargin: 20
+        anchors.topMargin: 12
         contentWidth: width
         contentHeight: column.implicitHeight + 24
         clip: true
@@ -1021,256 +1449,390 @@ BarWidget {
         Column {
           id: column
           width: scroller.width
-          spacing: 14
-
-          Row {
-            width: parent.width
-            spacing: 10
-            Text {
-              textFormat: Text.PlainText
-              text: root.iconGlyph()
-              color: root.statusColor()
-              font.family: Style.font.family
-              font.pixelSize: root.look().large_text ? 24 : 22
-              font.bold: true
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: root.statusTitle()
-              color: root.headlineColor()
-              font.family: Style.font.family
-              font.pixelSize: root.look().large_text ? 22 : 20
-              font.bold: true
-              width: parent.width - 36
-              wrapMode: Text.Wrap
-            }
-          }
-          Text {
-            textFormat: Text.PlainText
-            text: root.lastCheckedText()
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: root.bodySize()
-            width: parent.width
-            wrapMode: Text.Wrap
-          }
-          Text {
-            textFormat: Text.PlainText
-            text: root.statusData && root.statusData.detail ? root.statusData.detail : ""
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: root.bodySize()
-            width: parent.width
-            wrapMode: Text.Wrap
-          }
-
-          Column {
-            visible: !root.settingsOpen && !root.helpOpen
-            width: parent.width
-            spacing: 8
-            Text {
-              textFormat: Text.PlainText
-              text: root.progressInfo().label || "Idle"
-              color: root.look().high_contrast ? Commons.Color.popups.text : root.headlineColor()
-              font.family: Style.font.family
-              font.pixelSize: root.bodySize()
-              font.bold: true
-              width: parent.width
-              wrapMode: Text.Wrap
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: root.progressInfo().detail || ""
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: root.bodySize()
-              width: parent.width
-              wrapMode: Text.Wrap
-            }
-            Rectangle {
-              visible: root.progressInfo().progress_known
-              width: parent.width
-              height: 10
-              radius: 5
-              color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.12)
-              Rectangle {
-                width: parent.width * root.progressFraction()
-                height: parent.height
-                radius: 5
-                color: root.look().color_palette === "colorblind-safe" ? root.colorblindBlue : Commons.Color.accent
-              }
-            }
-            Text {
-              visible: root.progressRunning()
-              textFormat: Text.PlainText
-              text: root.progressInfo().progress_known ? (root.progressInfo().completed + " of " + root.progressInfo().total + " finished") : "Progress amount is not known yet."
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: root.bodySize()
-              width: parent.width
-              wrapMode: Text.Wrap
-            }
-            Text {
-              visible: root.progressRunning()
-              textFormat: Text.PlainText
-              text: root.progressLines()
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: root.bodySize()
-              width: parent.width
-              wrapMode: Text.Wrap
-            }
-          }
+          spacing: 10
 
           Rectangle {
-            visible: !root.settingsOpen && !root.helpOpen
+            id: statusHero
             width: parent.width
             radius: 10
-            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.05)
-            border.width: 1
-            border.color: Commons.Color.popups.border
-            implicitHeight: systemCard.implicitHeight + 24
+            color: root.surfaceFill()
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: root.look().high_contrast ? root.surfaceBorder() : Qt.rgba(root.statusColor().r, root.statusColor().g, root.statusColor().b, 0.34)
+            implicitHeight: heroColumn.implicitHeight + 20
             height: implicitHeight
+
+            Rectangle {
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 10
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 10
+              width: 3
+              radius: 2
+              color: root.statusColor()
+            }
+
             Column {
-              id: systemCard
+              id: heroColumn
               anchors.left: parent.left
               anchors.right: parent.right
               anchors.top: parent.top
-              anchors.margins: 12
-              spacing: 6
-              Text {
-                textFormat: Text.PlainText
-                text: "System updates"
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: root.bodySize()
-                font.bold: true
-                width: parent.width
-              }
-              Text {
-                textFormat: Text.PlainText
-                text: root.systemLines()
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: root.bodySize()
-                width: parent.width
-                wrapMode: Text.Wrap
-              }
-            }
-          }
+              anchors.leftMargin: 18
+              anchors.rightMargin: 14
+              anchors.topMargin: 10
+              spacing: 5
 
-          Rectangle {
-            visible: !root.settingsOpen && !root.helpOpen
-            width: parent.width
-            radius: 10
-            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.05)
-            border.width: 1
-            border.color: Commons.Color.popups.border
-            implicitHeight: pluginCard.implicitHeight + 24
-            height: visible ? implicitHeight : 0
-            Column {
-              id: pluginCard
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.top: parent.top
-              anchors.margins: 12
-              spacing: 6
-              Text {
-                textFormat: Text.PlainText
-                text: "Plugin updates"
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: root.bodySize()
-                font.bold: true
+              Row {
                 width: parent.width
-              }
-              Text {
-                textFormat: Text.PlainText
-                text: root.pluginLines()
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: root.bodySize()
-                width: parent.width
-                wrapMode: Text.Wrap
-              }
-            }
-          }
-
-          Rectangle {
-            visible: root.hasThemeUpdates() && !root.settingsOpen && !root.helpOpen
-            width: parent.width
-            radius: 10
-            color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.05)
-            border.width: 1
-            border.color: Commons.Color.popups.border
-            implicitHeight: themeCard.implicitHeight + 24
-            height: visible ? implicitHeight : 0
-            Column {
-              id: themeCard
-              anchors.left: parent.left
-              anchors.right: parent.right
-              anchors.top: parent.top
-              anchors.margins: 12
-              spacing: 6
-              Text {
-                textFormat: Text.PlainText
-                text: "Theme updates"
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: root.bodySize()
-                font.bold: true
-                width: parent.width
-              }
-              Text {
-                textFormat: Text.PlainText
-                text: root.themeLines()
-                color: Commons.Color.popups.text
-                font.family: Style.font.family
-                font.pixelSize: root.bodySize()
-                width: parent.width
-                wrapMode: Text.Wrap
-              }
-            }
-          }
-
-          Text {
-            visible: root.actionNote !== ""
-            textFormat: Text.PlainText
-            text: root.actionNote
-            color: Commons.Color.popups.text
-            font.family: Style.font.family
-            font.pixelSize: root.bodySize()
-            width: parent.width
-            wrapMode: Text.Wrap
-          }
-
-          Column {
-            visible: root.confirming
-            width: parent.width
-            spacing: 8
-            Text {
-              textFormat: Text.PlainText
-              text: "Approve these updates? Omarchy will ask for your password in its own window."
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: root.bodySize()
-              width: parent.width
-              wrapMode: Text.Wrap
-            }
-            Row {
-              spacing: 8
-              ActionButton {
-                label: "Confirm"
-                primary: true
-                onClicked: {
-                  root.confirming = false
-                  approveProcess.running = true
+                spacing: 10
+                Text {
+                  textFormat: Text.PlainText
+                  text: root.iconGlyph()
+                  color: root.statusColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.titleSize()
+                  font.bold: true
+                  anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: root.statusTitle()
+                  color: root.headlineColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.titleSize()
+                  font.bold: true
+                  width: parent.width - 36
+                  wrapMode: Text.Wrap
+                  anchors.verticalCenter: parent.verticalCenter
                 }
               }
-              ActionButton {
-                label: "Back"
-                onClicked: root.confirming = false
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.lastCheckedText()
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                width: parent.width
+                wrapMode: Text.Wrap
               }
+
+              Text {
+                visible: Boolean(root.statusData && root.statusData.detail)
+                textFormat: Text.PlainText
+                text: root.statusData && root.statusData.detail ? root.statusData.detail : ""
+                color: root.primaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                lineHeight: 1.3
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+            }
+          }
+
+          Rectangle {
+            visible: root.confirming
+            width: parent.width
+            radius: 10
+            color: Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.16 : 0.09)
+            border.width: root.look().high_contrast ? 2 : 1
+            border.color: root.accentColor()
+            implicitHeight: confirmColumn.implicitHeight + 24
+            height: visible ? implicitHeight : 0
+            Column {
+              id: confirmColumn
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.margins: 12
+              spacing: 10
+              Text {
+                textFormat: Text.PlainText
+                text: "Approve these updates? Omarchy will ask for your password in its own window."
+                color: root.primaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                font.bold: true
+                lineHeight: 1.3
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+              Row {
+                spacing: 8
+                ActionButton {
+                  label: "Confirm"
+                  primary: true
+                  onClicked: {
+                    root.confirming = false
+                    approveProcess.running = true
+                  }
+                }
+                ActionButton {
+                  label: "Back"
+                  onClicked: root.confirming = false
+                }
+              }
+            }
+          }
+
+          Rectangle {
+            visible: !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            color: root.surfaceFill()
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: root.progressRunning() ? root.accentColor() : root.surfaceBorder()
+            implicitHeight: progressCard.implicitHeight + 20
+            height: visible ? implicitHeight : 0
+
+            Column {
+              id: progressCard
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: 14
+              anchors.rightMargin: 14
+              anchors.topMargin: 10
+              spacing: 7
+
+              Item {
+                width: parent.width
+                implicitHeight: Math.max(progressHeading.implicitHeight, progressPill.visible ? progressPill.implicitHeight : 0)
+                height: implicitHeight
+                Text {
+                  id: progressHeading
+                  anchors.left: parent.left
+                  anchors.right: progressPill.visible ? progressPill.left : parent.right
+                  anchors.rightMargin: progressPill.visible ? 10 : 0
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: root.progressInfo().label || "Idle"
+                  color: root.progressRunning() ? (root.look().high_contrast ? root.primaryTextColor() : root.accentColor()) : root.primaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                  wrapMode: Text.Wrap
+                }
+                Rectangle {
+                  id: progressPill
+                  visible: root.progressRunning()
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  radius: 999
+                  implicitWidth: progressPillText.implicitWidth + 14
+                  implicitHeight: progressPillText.implicitHeight + 6
+                  width: implicitWidth
+                  height: implicitHeight
+                  color: Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.28 : 0.16)
+                  border.width: 1
+                  border.color: root.accentColor()
+                  Text {
+                    id: progressPillText
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: root.progressInfo().progress_known ? (root.progressInfo().completed + " / " + root.progressInfo().total) : "Running"
+                    color: root.primaryTextColor()
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    font.bold: true
+                  }
+                }
+              }
+
+              Text {
+                visible: Boolean(root.progressInfo().detail)
+                textFormat: Text.PlainText
+                text: root.progressInfo().detail || ""
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                lineHeight: 1.3
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
+              Rectangle {
+                visible: root.progressInfo().progress_known
+                width: parent.width
+                height: 10
+                radius: 5
+                color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, root.look().high_contrast ? 0.18 : 0.10)
+                border.width: 1
+                border.color: root.surfaceBorder()
+                Rectangle {
+                  width: Math.max(0, (parent.width - 2) * root.progressFraction())
+                  height: parent.height - 2
+                  anchors.left: parent.left
+                  anchors.leftMargin: 1
+                  anchors.verticalCenter: parent.verticalCenter
+                  radius: 4
+                  color: root.accentColor()
+                  Behavior on width { NumberAnimation { duration: root.look().reduced_motion ? 0 : Style.duration(180) } }
+                }
+              }
+
+              Text {
+                visible: root.progressRunning()
+                textFormat: Text.PlainText
+                text: root.progressInfo().progress_known ? (root.progressInfo().completed + " of " + root.progressInfo().total + " finished") : "Progress amount is not known yet."
+                color: root.primaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
+              Rectangle {
+                visible: root.progressRunning() && root.progressRows().length > 0
+                width: parent.width
+                height: 1
+                color: root.dividerColor()
+              }
+
+              Column {
+                visible: root.progressRunning() && root.progressRows().length > 0
+                width: parent.width
+                spacing: 6
+                Repeater {
+                  model: root.progressRows()
+                  Item {
+                    width: parent.width
+                    implicitHeight: Math.max(itemLeftText.implicitHeight, itemRightRow.implicitHeight)
+                    height: implicitHeight
+                    Text {
+                      id: itemLeftText
+                      anchors.left: parent.left
+                      anchors.right: itemRightRow.left
+                      anchors.rightMargin: 10
+                      anchors.verticalCenter: parent.verticalCenter
+                      textFormat: Text.PlainText
+                      text: modelData.name
+                      color: root.primaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.bodySize()
+                      elide: Text.ElideRight
+                    }
+                    Row {
+                      id: itemRightRow
+                      anchors.right: parent.right
+                      anchors.verticalCenter: parent.verticalCenter
+                      spacing: 8
+                      Text {
+                        visible: modelData.meta !== ""
+                        textFormat: Text.PlainText
+                        text: modelData.meta
+                        color: root.secondaryTextColor()
+                        font.family: Style.font.family
+                        font.pixelSize: root.smallSize()
+                        anchors.verticalCenter: parent.verticalCenter
+                      }
+                      Rectangle {
+                        radius: 999
+                        implicitWidth: statePillRow.implicitWidth + 14
+                        implicitHeight: statePillRow.implicitHeight + 4
+                        width: implicitWidth
+                        height: implicitHeight
+                        anchors.verticalCenter: parent.verticalCenter
+                        readonly property color pillTone: root.progressStateColor(modelData.state)
+                        color: Qt.rgba(pillTone.r, pillTone.g, pillTone.b, root.look().high_contrast ? 0.24 : 0.14)
+                        border.width: 1
+                        border.color: Qt.rgba(pillTone.r, pillTone.g, pillTone.b, root.look().high_contrast ? 0.85 : 0.55)
+                        Row {
+                          id: statePillRow
+                          anchors.centerIn: parent
+                          spacing: 5
+                          Text {
+                            textFormat: Text.PlainText
+                            text: root.progressStateGlyph(modelData.state)
+                            color: parent.parent.pillTone
+                            font.family: Style.font.family
+                            font.pixelSize: root.smallSize()
+                            font.bold: true
+                          }
+                          Text {
+                            textFormat: Text.PlainText
+                            text: modelData.state
+                            color: root.primaryTextColor()
+                            font.family: Style.font.family
+                            font.pixelSize: root.smallSize()
+                            font.bold: true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+
+              Text {
+                visible: root.progressRunning() && root.progressRows().length === 0
+                textFormat: Text.PlainText
+                text: root.progressLines()
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+            }
+          }
+
+          UpdateCard {
+            visible: !root.settingsOpen && !root.helpOpen
+            heading: "System updates"
+            items: root.systemItems()
+            emptyText: "No system updates are listed."
+          }
+
+          UpdateCard {
+            visible: !root.settingsOpen && !root.helpOpen
+            heading: "Plugin updates"
+            items: root.pluginItems()
+            emptyText: "No plugin updates are listed."
+          }
+
+          UpdateCard {
+            visible: root.hasThemeUpdates() && !root.settingsOpen && !root.helpOpen
+            heading: "Theme updates"
+            items: root.themeItems()
+            emptyText: "No theme updates are listed."
+          }
+
+          Rectangle {
+            visible: root.actionNote !== ""
+            width: parent.width
+            radius: 8
+            color: root.surfaceFill()
+            border.width: 1
+            border.color: root.surfaceBorder()
+            implicitHeight: actionNoteText.implicitHeight + 16
+            height: visible ? implicitHeight : 0
+            Rectangle {
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 6
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 6
+              width: 3
+              radius: 2
+              color: root.accentColor()
+            }
+            Text {
+              id: actionNoteText
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: 16
+              anchors.rightMargin: 12
+              textFormat: Text.PlainText
+              text: root.actionNote
+              color: root.primaryTextColor()
+              font.family: Style.font.family
+              font.pixelSize: root.smallSize()
+              wrapMode: Text.Wrap
             }
           }
 
@@ -1278,102 +1840,226 @@ BarWidget {
             id: settingsBlock
             visible: root.settingsOpen
             width: parent.width
-            spacing: 8
+            spacing: 10
+
             Text {
               textFormat: Text.PlainText
               text: "Settings"
-              color: Commons.Color.popups.text
+              color: root.look().high_contrast ? root.primaryTextColor() : root.accentColor()
               font.family: Style.font.family
-              font.pixelSize: root.bodySize()
+              font.pixelSize: root.sectionTitleSize()
               font.bold: true
             }
-            Text {
-              textFormat: Text.PlainText
-              text: "Mode"
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: root.bodySize()
+
+            Rectangle {
               width: parent.width
-            }
-            Flow {
-              width: parent.width
-              spacing: 8
-              ActionButton {
-                label: "Notify only"
-                chosen: root.statusData && root.statusData.mode === "notify"
-                onClicked: root.saveSetting("mode", "notify")
-              }
-              ActionButton {
-                label: "Approve"
-                chosen: root.statusData && root.statusData.mode === "approve"
-                onClicked: root.saveSetting("mode", "approve")
-              }
-              ActionButton {
-                label: "Download"
-                chosen: root.statusData && root.statusData.mode === "download"
-                onClicked: root.saveSetting("mode", "download")
-              }
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: "Schedule " + root.scheduleText()
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: root.bodySize()
-              width: parent.width
-            }
-            Flow {
-              width: parent.width
-              spacing: 8
-              ActionButton {
-                label: "Hour -"
-                onClicked: root.shiftSchedule(-1, 0)
-              }
-              ActionButton {
-                label: "Hour +"
-                onClicked: root.shiftSchedule(1, 0)
-              }
-              ActionButton {
-                label: "Min -"
-                onClicked: root.shiftSchedule(0, -15)
-              }
-              ActionButton {
-                label: "Min +"
-                onClicked: root.shiftSchedule(0, 15)
-              }
-            }
-            Grid {
-              width: parent.width
-              columns: 2
-              columnSpacing: 8
-              rowSpacing: 8
-              ActionButton {
-                width: (parent.width - 8) / 2
-                label: root.look().color_palette === "colorblind-safe" ? "Colorblind-safe: on" : "Colorblind-safe: off"
-                onClicked: {
-                  var next = root.look().color_palette === "colorblind-safe" ? "theme" : "colorblind-safe"
-                  root.saveSetting("accessibility.color_palette", next)
+              radius: 10
+              color: root.surfaceFill()
+              border.width: root.look().high_contrast ? 1.5 : 1
+              border.color: root.surfaceBorder()
+              implicitHeight: modeCardCol.implicitHeight + 20
+              height: implicitHeight
+              Column {
+                id: modeCardCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 10
+                spacing: 7
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Mode"
+                  color: root.primaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                  width: parent.width
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: root.modeSummary()
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  lineHeight: 1.28
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Flow {
+                  width: parent.width
+                  spacing: 8
+                  ActionButton {
+                    label: "Notify only"
+                    showCheck: true
+                    chosen: root.statusData && root.statusData.mode === "notify"
+                    onClicked: root.saveSetting("mode", "notify")
+                  }
+                  ActionButton {
+                    label: "Approve"
+                    showCheck: true
+                    chosen: root.statusData && root.statusData.mode === "approve"
+                    onClicked: root.saveSetting("mode", "approve")
+                  }
+                  ActionButton {
+                    label: "Download"
+                    showCheck: true
+                    chosen: root.statusData && root.statusData.mode === "download"
+                    onClicked: root.saveSetting("mode", "download")
+                  }
                 }
               }
-              ActionButton {
-                width: (parent.width - 8) / 2
-                label: root.look().high_contrast ? "High contrast: on" : "High contrast: off"
-                onClicked: root.saveSetting("accessibility.high_contrast", root.look().high_contrast ? "false" : "true")
+            }
+
+            Rectangle {
+              width: parent.width
+              radius: 10
+              color: root.surfaceFill()
+              border.width: root.look().high_contrast ? 1.5 : 1
+              border.color: root.surfaceBorder()
+              implicitHeight: scheduleCardCol.implicitHeight + 20
+              height: implicitHeight
+              Column {
+                id: scheduleCardCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 10
+                spacing: 8
+                Item {
+                  width: parent.width
+                  implicitHeight: Math.max(scheduleHeading.implicitHeight, scheduleBadge.implicitHeight)
+                  height: implicitHeight
+                  Text {
+                    id: scheduleHeading
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "Schedule"
+                    color: root.primaryTextColor()
+                    font.family: Style.font.family
+                    font.pixelSize: root.bodySize()
+                    font.bold: true
+                  }
+                  Rectangle {
+                    id: scheduleBadge
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    radius: 999
+                    implicitWidth: scheduleTimeLabel.implicitWidth + 16
+                    implicitHeight: scheduleTimeLabel.implicitHeight + 6
+                    width: implicitWidth
+                    height: implicitHeight
+                    color: Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.24 : 0.14)
+                    border.width: 1
+                    border.color: root.accentColor()
+                    Text {
+                      id: scheduleTimeLabel
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: (root.scheduleParts().prefix === "*-*-*" ? "Daily · " : (root.scheduleParts().prefix + " · ")) + root.scheduleText()
+                      color: root.primaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      font.bold: true
+                    }
+                  }
+                }
+                Flow {
+                  width: parent.width
+                  spacing: 8
+                  ActionButton {
+                    label: "Hour -"
+                    onClicked: root.shiftSchedule(-1, 0)
+                  }
+                  ActionButton {
+                    label: "Hour +"
+                    onClicked: root.shiftSchedule(1, 0)
+                  }
+                  ActionButton {
+                    label: "Min -"
+                    onClicked: root.shiftSchedule(0, -15)
+                  }
+                  ActionButton {
+                    label: "Min +"
+                    onClicked: root.shiftSchedule(0, 15)
+                  }
+                }
               }
-              ActionButton {
-                width: (parent.width - 8) / 2
-                label: root.look().reduced_motion ? "Reduced motion: on" : "Reduced motion: off"
-                onClicked: root.saveSetting("accessibility.reduced_motion", root.look().reduced_motion ? "false" : "true")
-              }
-              ActionButton {
-                width: (parent.width - 8) / 2
-                label: root.look().large_text ? "Larger text: on" : "Larger text: off"
-                onClicked: root.saveSetting("accessibility.large_text", root.look().large_text ? "false" : "true")
-              }
-              ActionButton {
-                width: (parent.width - 8) / 2
-                label: root.look().distinct_shapes ? "Distinct shapes: on" : "Distinct shapes: off"
-                onClicked: root.saveSetting("accessibility.distinct_shapes", root.look().distinct_shapes ? "false" : "true")
+            }
+
+            Rectangle {
+              width: parent.width
+              radius: 10
+              color: root.surfaceFill()
+              border.width: root.look().high_contrast ? 1.5 : 1
+              border.color: root.surfaceBorder()
+              implicitHeight: a11yCardCol.implicitHeight + 20
+              height: implicitHeight
+              Column {
+                id: a11yCardCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 10
+                spacing: 8
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Accessibility"
+                  color: root.primaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                }
+                Grid {
+                  width: parent.width
+                  columns: 2
+                  columnSpacing: 8
+                  rowSpacing: 8
+                  ActionButton {
+                    width: (parent.width - 8) / 2
+                    showCheck: true
+                    chosen: root.look().color_palette === "colorblind-safe"
+                    label: root.look().color_palette === "colorblind-safe" ? "Colorblind-safe: on" : "Colorblind-safe: off"
+                    onClicked: {
+                      var next = root.look().color_palette === "colorblind-safe" ? "theme" : "colorblind-safe"
+                      root.saveSetting("accessibility.color_palette", next)
+                    }
+                  }
+                  ActionButton {
+                    width: (parent.width - 8) / 2
+                    showCheck: true
+                    chosen: root.look().high_contrast
+                    label: root.look().high_contrast ? "High contrast: on" : "High contrast: off"
+                    onClicked: root.saveSetting("accessibility.high_contrast", root.look().high_contrast ? "false" : "true")
+                  }
+                  ActionButton {
+                    width: (parent.width - 8) / 2
+                    showCheck: true
+                    chosen: root.look().reduced_motion
+                    label: root.look().reduced_motion ? "Reduced motion: on" : "Reduced motion: off"
+                    onClicked: root.saveSetting("accessibility.reduced_motion", root.look().reduced_motion ? "false" : "true")
+                  }
+                  ActionButton {
+                    width: (parent.width - 8) / 2
+                    showCheck: true
+                    chosen: root.look().large_text
+                    label: root.look().large_text ? "Larger text: on" : "Larger text: off"
+                    onClicked: root.saveSetting("accessibility.large_text", root.look().large_text ? "false" : "true")
+                  }
+                  ActionButton {
+                    width: (parent.width - 8) / 2
+                    showCheck: true
+                    chosen: root.look().distinct_shapes
+                    label: root.look().distinct_shapes ? "Distinct shapes: on" : "Distinct shapes: off"
+                    onClicked: root.saveSetting("accessibility.distinct_shapes", root.look().distinct_shapes ? "false" : "true")
+                  }
+                }
               }
             }
           }
@@ -1382,48 +2068,164 @@ BarWidget {
             id: helpBlock
             visible: root.helpOpen
             width: parent.width
-            spacing: 12
-            Text {
-              textFormat: Text.PlainText
-              text: "Help"
-              color: root.look().high_contrast ? Commons.Color.popups.text : root.headlineColor()
-              font.family: Style.font.family
-              font.pixelSize: root.look().large_text ? 22 : 20
-              font.bold: true
-            }
-            ActionButton {
-              label: "Back"
-              onClicked: root.helpOpen = false
-            }
-            Repeater {
-              model: root.helpSections()
+            spacing: 10
+
+            Item {
+              width: parent.width
+              implicitHeight: Math.max(helpHeaderCol.implicitHeight, helpBackBtn.implicitHeight)
+              height: implicitHeight
               Column {
-                width: helpBlock.width
-                spacing: 4
+                id: helpHeaderCol
+                anchors.left: parent.left
+                anchors.right: helpBackBtn.left
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
                 Text {
                   textFormat: Text.PlainText
-                  text: modelData.title
-                  color: Commons.Color.popups.text
+                  text: "Help"
+                  color: root.look().high_contrast ? root.primaryTextColor() : root.accentColor()
                   font.family: Style.font.family
-                  font.pixelSize: root.bodySize()
+                  font.pixelSize: root.sectionTitleSize()
                   font.bold: true
-                  width: parent.width
-                  wrapMode: Text.Wrap
                 }
                 Text {
                   textFormat: Text.PlainText
-                  text: modelData.body
-                  color: Commons.Color.popups.text
+                  text: "Guide to modes, bar shapes, approval, and uninstall."
+                  color: root.secondaryTextColor()
                   font.family: Style.font.family
-                  font.pixelSize: root.bodySize()
+                  font.pixelSize: root.smallSize()
                   width: parent.width
                   wrapMode: Text.Wrap
                 }
               }
+              ActionButton {
+                id: helpBackBtn
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                label: "Back"
+                onClicked: root.helpOpen = false
+              }
             }
-            ActionButton {
-              label: "Open README"
-              onClicked: Qt.openUrlExternally("https://github.com/il00k/omarchy-safe-update")
+
+            Rectangle {
+              width: parent.width
+              radius: 10
+              color: root.surfaceFill()
+              border.width: root.look().high_contrast ? 1.5 : 1
+              border.color: root.surfaceBorder()
+              implicitHeight: legendCol.implicitHeight + 22
+              height: implicitHeight
+              Column {
+                id: legendCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 10
+                spacing: 8
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Bar icon states"
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  font.bold: true
+                }
+                Flow {
+                  width: parent.width
+                  spacing: 8
+                  Repeater {
+                    model: root.legendEntries()
+                    Rectangle {
+                      radius: 999
+                      implicitWidth: legendChipRow.implicitWidth + 16
+                      implicitHeight: legendChipRow.implicitHeight + 8
+                      width: implicitWidth
+                      height: implicitHeight
+                      color: Qt.rgba(modelData.tint.r, modelData.tint.g, modelData.tint.b, root.look().high_contrast ? 0.22 : 0.12)
+                      border.width: 1
+                      border.color: Qt.rgba(modelData.tint.r, modelData.tint.g, modelData.tint.b, root.look().high_contrast ? 0.72 : 0.42)
+                      Row {
+                        id: legendChipRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Text {
+                          textFormat: Text.PlainText
+                          text: modelData.glyph
+                          color: modelData.tint
+                          font.family: Style.font.family
+                          font.pixelSize: root.smallSize()
+                          font.bold: true
+                        }
+                        Text {
+                          textFormat: Text.PlainText
+                          text: modelData.label
+                          color: root.primaryTextColor()
+                          font.family: Style.font.family
+                          font.pixelSize: root.smallSize()
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            Repeater {
+              model: root.helpSections()
+              Rectangle {
+                width: helpBlock.width
+                radius: 10
+                color: root.surfaceFill()
+                border.width: root.look().high_contrast ? 1.5 : 1
+                border.color: root.surfaceBorder()
+                implicitHeight: helpSectionCol.implicitHeight + 26
+                height: implicitHeight
+                Column {
+                  id: helpSectionCol
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.top: parent.top
+                  anchors.leftMargin: 14
+                  anchors.rightMargin: 14
+                  anchors.topMargin: 12
+                  spacing: 8
+                  Text {
+                    textFormat: Text.PlainText
+                    text: modelData.title
+                    color: root.look().high_contrast ? root.primaryTextColor() : root.accentColor()
+                    font.family: Style.font.family
+                    font.pixelSize: root.bodySize()
+                    font.bold: true
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  Text {
+                    textFormat: Text.PlainText
+                    text: modelData.body
+                    color: root.primaryTextColor()
+                    font.family: Style.font.family
+                    font.pixelSize: root.bodySize()
+                    lineHeight: 1.38
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                }
+              }
+            }
+
+            Row {
+              spacing: 8
+              ActionButton {
+                label: "Open README"
+                onClicked: Qt.openUrlExternally("https://github.com/il00k/omarchy-safe-update")
+              }
+              ActionButton {
+                label: "Back"
+                onClicked: root.helpOpen = false
+              }
             }
           }
         }
