@@ -187,6 +187,7 @@ BarWidget {
   }
 
   property var saveQueue: []
+  property bool saveInFlight: false
 
   function saveSetting(key, value) {
     root.saveQueue = root.saveQueue.concat([["omarchy-safe-update", "config", "set", key, value]])
@@ -194,12 +195,24 @@ BarWidget {
   }
 
   function pumpSave() {
-    if (saveProcess.running || root.saveQueue.length === 0)
+    if (root.saveInFlight || saveProcess.running || root.saveQueue.length === 0)
       return
     var next = root.saveQueue[0]
     root.saveQueue = root.saveQueue.slice(1)
+    root.saveInFlight = true
     saveProcess.pending = next
-    saveProcess.running = true
+    saveProcess.exec(next)
+  }
+
+  function finishSave(exitCode) {
+    if (!root.saveInFlight)
+      return
+    root.saveInFlight = false
+    root.actionNote = exitCode === 0 ? "Settings saved." : "Settings were not saved."
+    if (exitCode !== 0 || root.saveQueue.length === 0)
+      root.draftSchedule = ""
+    root.refresh()
+    Qt.callLater(root.pumpSave)
   }
 
   function shiftSchedule(hourDelta, minuteDelta) {
@@ -296,11 +309,13 @@ BarWidget {
     property var pending: []
     command: pending.length ? pending : ["omarchy-safe-update", "status"]
     onExited: function(exitCode) {
-      root.actionNote = exitCode === 0 ? "Settings saved." : "Settings were not saved."
-      if (exitCode !== 0 || root.saveQueue.length === 0)
-        root.draftSchedule = ""
-      root.refresh()
-      root.pumpSave()
+      root.finishSave(exitCode)
+    }
+    onRunningChanged: {
+      if (!saveProcess.running && root.saveInFlight)
+        root.finishSave(1)
+      else if (!saveProcess.running)
+        root.pumpSave()
     }
   }
 

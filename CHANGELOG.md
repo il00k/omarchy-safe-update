@@ -23,3 +23,4 @@ First version of Omarchy Safe Update.
 - A stopped install clears a pending retry. An expired pause can resume retries. Disabling timers stays in effect until timers are applied again. The desktop entry quotes its command and does not write through a symlink.
 - The bar shows an icon with a distinct shape for each state. Clicking it opens a status popup that stays open until Close or Esc. The popup lists pending system and plugin updates by name and can check, approve, and change settings. It does not need Tk.
 - The bar widget uses Quickshell `IpcHandler`, not `ShellIpc`, so it can load on current Omarchy releases. Settings saves queue overlapping clicks, keep custom schedule constraints, and restore timer units if applying a new schedule fails.
+- Queued settings saves start again after the previous save process has fully stopped, including when the command fails to start.
