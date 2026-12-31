@@ -5,6 +5,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -44,38 +45,24 @@ class ConfigTests(unittest.TestCase):
 
 class GuardTests(unittest.TestCase):
     def test_unknown_battery_waits(self) -> None:
-        with TempHome():
-            os.environ["OSU_POWER_SUPPLY_DIR"] = "/no/such/power"
+        with TempHome(), mock.patch("osu.conditions.POWER_SUPPLY_DIR", Path("/no/such/power")):
             self.assertEqual(battery_state(), "unknown")
             reasons = evaluate_wait(load())
             self.assertTrue(any("battery status" in item for item in reasons))
 
     def test_nmcli_unknown_is_not_treated_as_unmetered(self) -> None:
         with TempHome() as env:
-            os.environ.pop("OSU_METERED", None)
-            script = env.root / "nmcli"
-            script.write_text("#!/bin/sh\necho 'GENERAL.METERED: unknown'\n", encoding="utf-8")
-            script.chmod(0o755)
-            os.environ["OSU_NMCLI"] = str(script)
+            env.set_metered("unknown")
             self.assertEqual(metered_state(), "unknown")
 
     def test_nmcli_guessed_no_with_loopback_unknown_is_unmetered(self) -> None:
         with TempHome() as env:
-            os.environ.pop("OSU_METERED", None)
-            script = env.root / "nmcli"
-            script.write_text(
-                "#!/bin/sh\n"
-                "echo 'GENERAL.METERED: unknown'\n"
-                "echo 'GENERAL.METERED: no (guessed)'\n",
-                encoding="utf-8",
-            )
-            script.chmod(0o755)
-            os.environ["OSU_NMCLI"] = str(script)
+            env.set_metered("unknown", "no (guessed)")
             self.assertEqual(metered_state(), "no")
 
     def test_unknown_metered_waits(self) -> None:
-        with TempHome():
-            os.environ["OSU_METERED"] = "maybe"
+        with TempHome() as env:
+            env.set_metered("maybe")
             self.assertEqual(metered_state(), "unknown")
             reasons = evaluate_wait(load())
             self.assertTrue(any("metered-network" in item for item in reasons))

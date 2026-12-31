@@ -191,10 +191,20 @@ def append_history(event: dict[str, Any], keep_days: int = 90) -> None:
     write_text(path, "\n".join(kept) + ("\n" if kept else ""))
 
 
+# A lock file planted as a symlink must never make this app create or open
+# a file somewhere else. O_NOFOLLOW is on every supported platform; without
+# it the open still works, it just loses that extra guard.
+_LOCK_FLAGS = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+
+
+def _open_lock() -> int:
+    return os.open(lock_file(), _LOCK_FLAGS, 0o600)
+
+
 def lock_held() -> bool:
     """True when another process holds this app's lock, e.g. an update in progress."""
     ensure_private_dir(state_dir())
-    fd = os.open(lock_file(), os.O_CREAT | os.O_RDWR, 0o600)
+    fd = _open_lock()
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -209,8 +219,7 @@ def lock_held() -> bool:
 @contextmanager
 def exclusive_lock(timeout: float = 30) -> Iterator[None]:
     ensure_private_dir(state_dir())
-    path = lock_file()
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    fd = _open_lock()
     start = time.time()
     try:
         while True:

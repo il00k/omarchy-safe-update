@@ -40,8 +40,13 @@ def safe_text(value: object, limit: int | None = None) -> str:
 
 
 def safe_link(value: object) -> str:
-    link = safe_text(value, 300)
-    if link.startswith("https://") and valid_http_url(link):
+    """The feed's https link, or "" when it holds anything but a clean URL.
+
+    Only whitespace around the link is dropped. A control character inside it
+    rejects the link instead of being cleaned into a different address.
+    """
+    link = str(value or "").strip()
+    if len(link) <= 300 and link.startswith("https://") and valid_http_url(link):
         return link
     return ""
 
@@ -49,23 +54,30 @@ def safe_link(value: object) -> str:
 class _SameHostHTTPSRedirect(HTTPRedirectHandler):
     """Check every redirect before it is followed: https only, same host only."""
 
-    def __init__(self, hostname: str) -> None:
+    def __init__(self, hostname: str, port: int | None = None) -> None:
         super().__init__()
         self.hostname = hostname
+        self.port = port
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if not valid_http_url(newurl):
+            raise FeedError("the news feed redirected to an invalid address")
         target = urlsplit(newurl)
-        if target.scheme != "https" or target.hostname != self.hostname:
+        if target.username or target.password:
+            raise FeedError("the news feed redirected to an address with credentials")
+        if target.scheme != "https" or target.hostname != self.hostname or (target.port or 443) != (self.port or 443):
             raise FeedError("the news feed redirected to another site")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def fetch_feed(url: str, timeout: float = TIMEOUT) -> bytes:
     """Read at most MAX_BYTES over HTTPS from the feed's own host."""
+    if not valid_http_url(url):
+        raise FeedError("the news feed address is not a valid URL")
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise FeedError("the news feed address must use https")
-    opener = build_opener(_SameHostHTTPSRedirect(parts.hostname))
+    opener = build_opener(_SameHostHTTPSRedirect(parts.hostname, parts.port))
     request = Request(url, headers={"User-Agent": "omarchy-safe-update/0.1"}, method="GET")
     try:
         with opener.open(request, timeout=timeout) as response:

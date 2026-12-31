@@ -11,6 +11,7 @@ from typing import Any, Callable
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from osu.news import safe_text
 from osu.risk import needs_reboot
 from osu.runner import Result, run, which
 from osu.validate import valid_http_url, valid_name, valid_port
@@ -107,7 +108,7 @@ def check_url(url: str) -> tuple[bool, str]:
                 return True, f"{url} responded"
             return False, f"{url} returned HTTP {code}"
     except (URLError, TimeoutError, OSError, ValueError) as exc:
-        return False, f"{url} did not respond ({exc})"
+        return False, f"{url} did not respond ({safe_text(exc, 200)})"
 
 
 MAX_PACNEW = 200
@@ -172,8 +173,14 @@ def check_audio(runner: Runner = run) -> tuple[bool, str]:
     return False, "the audio server (PipeWire) is not running"
 
 
+# Fixed scan roots. Tests patch these module values; production never takes
+# them from the environment.
+ETC_DIR = Path("/etc")
+MODULES_DIR = Path("/usr/lib/modules")
+
+
 def etc_dir() -> Path:
-    return Path(os.environ.get("OSU_ETC_DIR") or "/etc")
+    return ETC_DIR
 
 
 def pacnew_files(root: Path | None = None) -> list[str]:
@@ -190,7 +197,7 @@ def pacnew_files(root: Path | None = None) -> list[str]:
 
 
 def modules_dir() -> Path:
-    return Path(os.environ.get("OSU_MODULES_DIR") or "/usr/lib/modules")
+    return MODULES_DIR
 
 
 def reboot_needed(updated: list[str], kernel: str | None = None) -> tuple[bool, str]:

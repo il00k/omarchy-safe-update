@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,6 +11,8 @@ from osu.runner import Result, run
 Runner = Callable[..., Result]
 
 DEFAULT_MIN_BATTERY = 30
+# The filesystem the free-space check measures. Tests patch it.
+DISK_PATH = "/"
 
 
 def _check(name: str, ok: bool, detail: str, *, blocking: bool = True) -> dict[str, Any]:
@@ -78,7 +79,7 @@ def run_preflight(
 ) -> list[dict[str, Any]]:
     return [
         check_power(cfg, sys_root),
-        check_disk(cfg, disk_path or os.environ.get("OSU_DISK_PATH", "/")),
+        check_disk(cfg, disk_path or DISK_PATH),
         check_pacman_lock(runner),
         check_keyring(packages),
     ]

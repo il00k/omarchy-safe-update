@@ -9,6 +9,7 @@ from pathlib import Path
 
 from osu import __version__, backup, flow, helper, snapshot, timer
 from osu.config import ConfigError, load
+from osu.news import safe_text
 from osu.paths import config_file
 from osu.state import load_state, lock_held, public_status
 
@@ -69,15 +70,15 @@ def cmd_status(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(status, indent=2))
         return 0
-    print(f"{status['label']} [{status['color']}]")
+    print(f"{safe_text(status['label'])} [{safe_text(status['color'])}]")
     if status.get("detail"):
-        print(status["detail"])
+        print(safe_text(status["detail"]))
     if status.get("waiting_for"):
-        print("Waiting for: " + "; ".join(status["waiting_for"]))
+        print("Waiting for: " + "; ".join(safe_text(item) for item in status["waiting_for"]))
     if status["recovery"]["detected"]:
-        print(status["recovery"]["summary"])
+        print(safe_text(status["recovery"]["summary"]))
         for step in status["recovery"]["steps"]:
-            print(f"  {step}")
+            print(f"  {safe_text(step)}")
     return 0
 
 
@@ -88,8 +89,8 @@ def cmd_tick(args: argparse.Namespace) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     state = flow.check_now(_cfg(), dry_run=args.dry_run)
-    print(state.get("label"))
-    print(state.get("detail"))
+    print(safe_text(state.get("label")))
+    print(safe_text(state.get("detail")))
     return 0 if state.get("phase") != "failed" else 1
 
 
@@ -134,7 +135,7 @@ def cmd_health(_args: argparse.Namespace) -> int:
     failed = 0
     for item in results:
         mark = "ok" if item.get("ok") else "FAIL"
-        print(f"{mark:4} {item['name']}: {item['detail']}")
+        print(f"{mark:4} {safe_text(item['name'])}: {safe_text(item['detail'])}")
         if not item.get("ok"):
             failed += 1
     return 1 if failed else 0

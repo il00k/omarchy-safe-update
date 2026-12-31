@@ -151,7 +151,7 @@ if [[ -d $PREFIX && -f $PREFIX/.osu-owned ]]; then
 fi
 
 if [[ -e $HELPER ]]; then
-  if sudo -n rm -f -- "$HELPER" 2>/dev/null; then
+  if /usr/bin/sudo -n rm -f -- "$HELPER" 2>/dev/null; then
     :
   else
     LEFTOVER+=("optional helper $HELPER — remove with: sudo rm -f $HELPER")
@@ -159,7 +159,7 @@ if [[ -e $HELPER ]]; then
 fi
 
 if [[ -e $SUDOERS ]]; then
-  if sudo -n rm -f -- "$SUDOERS" 2>/dev/null; then
+  if /usr/bin/sudo -n rm -f -- "$SUDOERS" 2>/dev/null; then
     :
   else
     LEFTOVER+=("sudoers file $SUDOERS — remove with: sudo rm -f $SUDOERS")

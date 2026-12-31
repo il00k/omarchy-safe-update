@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
-from osu.atomic import write_json
+from osu.atomic import read_json, write_json
 from osu.paths import ensure_private_dir, progress_file, state_dir
 
 STATES = {"queued", "pending", "downloading", "installing", "done", "failed"}
@@ -44,13 +43,7 @@ def idle_progress(*, mode: str = "notify") -> dict[str, Any]:
 
 
 def load_progress(mode: str | None = None) -> dict[str, Any]:
-    path = progress_file()
-    if not path.is_file():
-        return idle_progress(mode=mode or "notify")
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return idle_progress(mode=mode or "notify")
+    data = read_json(progress_file())
     if not isinstance(data, dict):
         return idle_progress(mode=mode or "notify")
     if mode and data.get("activity") in {"idle", "not_downloading"}:

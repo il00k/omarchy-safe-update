@@ -123,8 +123,8 @@ class FlowTests(unittest.TestCase):
             self.assertIn("Cancelled", state["detail"])
 
     def test_scheduled_unknown_metered_retries(self) -> None:
-        with TempHome():
-            os.environ["OSU_METERED"] = "maybe"
+        with TempHome() as env:
+            env.set_metered("maybe")
             state = tick(load(), scheduled=True, dry_run=True)
             self.assertTrue(state["retry_needed"])
             self.assertEqual(state["label"], "Waiting")

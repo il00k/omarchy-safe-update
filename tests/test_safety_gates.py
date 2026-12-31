@@ -359,12 +359,37 @@ class SnapshotTests(unittest.TestCase):
             "commented When": (self.SNAP_PAC_PRE.replace("When = PreTransaction", "# When = PreTransaction"), "05-snap-pac-pre.hook"),
             "post transaction": (self.SNAP_PAC_PRE.replace("PreTransaction", "PostTransaction"), "05-snap-pac-pre.hook"),
             "commented Exec": (self.SNAP_PAC_PRE.replace("Exec =", "#Exec ="), "05-snap-pac-pre.hook"),
+            "missing AbortOnFail": (self.SNAP_PAC_PRE.replace("AbortOnFail\n", ""), "05-snap-pac-pre.hook"),
+            "AbortOnFail in Trigger": (
+                self.SNAP_PAC_PRE.replace("AbortOnFail\n", "").replace("Target = *\n", "Target = *\nAbortOnFail\n"),
+                "05-snap-pac-pre.hook",
+            ),
+            "AbortOnFail with a value": (self.SNAP_PAC_PRE.replace("AbortOnFail", "AbortOnFail = no"), "05-snap-pac-pre.hook"),
+            "no Trigger": (self.SNAP_PAC_PRE.split("\n\n", 1)[1], "05-snap-pac-pre.hook"),
+            "Trigger on a path": (self.SNAP_PAC_PRE.replace("Type = Package", "Type = Path"), "05-snap-pac-pre.hook"),
+            "Trigger without Upgrade": (self.SNAP_PAC_PRE.replace("Operation = Upgrade\n", ""), "05-snap-pac-pre.hook"),
+            "Trigger on one package": (self.SNAP_PAC_PRE.replace("Target = *", "Target = linux"), "05-snap-pac-pre.hook"),
+            "post-only Exec": (self.SNAP_PAC_PRE.replace("snap-pac pre", "snap-pac post"), "05-snap-pac-pre.hook"),
+            "pre only in a comment": (
+                self.SNAP_PAC_PRE.replace("snap-pac pre", "snap-pac post # pre"),
+                "05-snap-pac-pre.hook",
+            ),
+            "other script named like snap-pac": (
+                self.SNAP_PAC_PRE.replace("scripts/snap-pac pre", "scripts/not-snap-pac pre"),
+                "05-snap-pac-pre.hook",
+            ),
         }
         for label, (body, name) in cases.items():
             with self.subTest(label), TempHome() as env:
                 self._root_config(env)
                 self._hook(env, body, name=name)
                 self.assertEqual(self._strategy(), "osu-managed")
+
+    def test_hook_with_an_inline_comment_after_pre_still_counts(self) -> None:
+        with TempHome() as env:
+            self._root_config(env)
+            self._hook(env, self.SNAP_PAC_PRE.replace("snap-pac pre", "snap-pac pre # snapshot first"))
+            self.assertEqual(self._strategy(), "pacman-hook")
 
     def test_hook_masked_with_dev_null_in_etc_is_rejected(self) -> None:
         with TempHome() as env:
@@ -1136,6 +1161,195 @@ class AtomicWriteTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in dest.iterdir()), ["ok.conf"])
 
 
+BAD_URLS = (
+    "https://example.com:99999/",
+    "https://example.com:abc/",
+    "https://example.com:-1/",
+    "https://exa mple.com/",
+    "https://example.com/a b",
+    " https://example.com/",
+    "https://example.com/\r\nX-Injected: 1",
+    "https://example.com/\n",
+    "https://example.com/\t",
+    "https://example.com/\x00",
+    "https://example.com/\x1b[31m",
+    "https://example.com/\x7f",
+    "https://example.com/\u202e",
+)
+
+
+class UrlHardeningTests(unittest.TestCase):
+    def test_validator_rejects_bad_ports_whitespace_and_controls_without_raising(self) -> None:
+        from osu.validate import valid_http_url
+
+        self.assertTrue(valid_http_url("https://example.com:8443/health"))
+        for url in BAD_URLS:
+            with self.subTest(url=url):
+                self.assertFalse(valid_http_url(url))
+
+    def test_news_links_with_bad_ports_or_controls_are_dropped(self) -> None:
+        self.assertEqual(news.safe_link("https://archlinux.org/news/x/"), "https://archlinux.org/news/x/")
+        from osu.validate import valid_http_url
+
+        for url in BAD_URLS:
+            # Feeds often wrap the link in whitespace; only that is trimmed.
+            expected = url.strip() if url != url.strip() and valid_http_url(url.strip()) else ""
+            with self.subTest(url=url):
+                self.assertEqual(news.safe_link(url), expected)
+        self.assertEqual(news.safe_link("\n  https://archlinux.org/news/x/\n"), "https://archlinux.org/news/x/")
+
+    def test_config_rejects_health_urls_with_bad_ports_or_controls(self) -> None:
+        with TempHome():
+            for url in BAD_URLS:
+                cfg = load()
+                cfg["health"]["checks"] = [{"type": "url", "url": url}]
+                with self.subTest(url=url), self.assertRaises(config.ConfigError):
+                    config.validate(cfg)
+
+    def test_health_check_url_refuses_bad_urls_without_a_request(self) -> None:
+        with mock.patch("osu.health.build_opener", side_effect=AssertionError("no request may be made")):
+            for url in BAD_URLS:
+                with self.subTest(url=url):
+                    self.assertEqual(health.check_url(url), (False, "invalid URL"))
+
+    def test_health_check_url_sanitizes_the_error_text(self) -> None:
+        def opener(*_handlers):
+            class Opener:
+                def open(self, *_a, **_k):
+                    raise OSError("boom \x1b[2J\r\nfake line \u202e")
+
+            return Opener()
+
+        with mock.patch("osu.health.build_opener", opener):
+            ok, detail = health.check_url("https://example.com/")
+        self.assertFalse(ok)
+        self.assertNotRegex(detail, "[\x00-\x1f\x7f\u202e]")
+        self.assertIn("boom", detail)
+
+    def test_news_redirect_pins_port_and_refuses_credentials_and_bad_urls(self) -> None:
+        handler = news._SameHostHTTPSRedirect("archlinux.org")
+        request = news.Request("https://archlinux.org/feeds/news/")
+        for target in (
+            "https://archlinux.org:8443/feeds/news/",
+            "https://user@archlinux.org/feeds/news/",
+            "https://user:pw@archlinux.org/feeds/news/",
+            "https://archlinux.org:99999/",
+            "https://archlinux.org/\r\nX: 1",
+        ):
+            with self.subTest(target=target), self.assertRaises(news.FeedError):
+                handler.redirect_request(request, None, 302, "Found", {}, target)
+        followed = handler.redirect_request(request, None, 302, "Found", {}, "https://archlinux.org:443/feeds/news")
+        self.assertEqual(followed.full_url, "https://archlinux.org:443/feeds/news")
+        pinned = news._SameHostHTTPSRedirect("example.com", 8443)
+        with self.assertRaises(news.FeedError):
+            pinned.redirect_request(news.Request("https://example.com:8443/"), None, 302, "Found", {}, "https://example.com/")
+
+
+class OutputSanitizingTests(unittest.TestCase):
+    HOSTILE = "evil \x1b]0;pwned\x07\x1b[2J\r\nfake \u202e"
+
+    def _assert_clean(self, text: str) -> None:
+        self.assertNotRegex(text, "[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+        self.assertNotIn("\nfake", text)
+
+    def test_status_check_health_and_menu_strip_terminal_controls(self) -> None:
+        from osu import menu
+
+        with TempHome():
+            state = load_state()
+            state.update(
+                {
+                    "label": "Ready " + self.HOSTILE,
+                    "detail": self.HOSTILE,
+                    "waiting_for": [self.HOSTILE],
+                    "packages": ["foo 1 -> 2 " + self.HOSTILE],
+                    "categories": {"plugins": [self.HOSTILE]},
+                }
+            )
+            save_state(state)
+            for show in (lambda: main(["status"]), menu.show_status):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    show()
+                self._assert_clean(out.getvalue())
+                self.assertIn("evil", out.getvalue())
+
+            hostile_state = {"label": self.HOSTILE, "detail": self.HOSTILE, "phase": "ready"}
+            out = io.StringIO()
+            with mock.patch("osu.flow.check_now", return_value=hostile_state), redirect_stdout(out):
+                main(["check"])
+            self._assert_clean(out.getvalue())
+
+            out = io.StringIO()
+            results = [{"name": self.HOSTILE, "ok": False, "detail": self.HOSTILE}]
+            with mock.patch("osu.health.run_checks", return_value=results), redirect_stdout(out):
+                main(["health"])
+            self._assert_clean(out.getvalue())
+
+
+class LocalFileHardeningTests(unittest.TestCase):
+    def test_symlinked_progress_file_is_not_read(self) -> None:
+        with TempHome() as env:
+            target = env.root / "elsewhere.json"
+            target.write_text(json.dumps({"activity": "installing", "label": "planted"}), encoding="utf-8")
+            path = progress.progress_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(target)
+            self.assertNotEqual(progress.load_progress().get("label"), "planted")
+
+    def test_symlinked_lock_file_is_refused(self) -> None:
+        from osu.paths import lock_file
+
+        with TempHome() as env:
+            target = env.root / "victim"
+            lock = lock_file()
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            lock.symlink_to(target)
+            with self.assertRaises(OSError):
+                state.lock_held()
+            with self.assertRaises(OSError):
+                with exclusive_lock(timeout=0):
+                    pass
+            self.assertFalse(target.exists())
+
+    def test_interrupted_write_leaves_no_temp_file(self) -> None:
+        from osu import atomic
+
+        with TempHome() as env:
+            folder = env.root / "out"
+            folder.mkdir()
+            with mock.patch("osu.atomic.os.fsync", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    atomic.write_text(folder / "file.json", "{}")
+            self.assertEqual(list(folder.iterdir()), [])
+
+    def test_unit_executable_with_controls_is_never_written_into_a_unit(self) -> None:
+        with TempHome():
+            for bad in ("/bin/true\nExecStartPre=/bin/evil", "/bin/true\rX", "/bin/\x1btrue", "/bin/tr\x7fue"):
+                with self.subTest(bad=bad), mock.patch.dict(os.environ, {"OSU_EXECUTABLE": bad}):
+                    self.assertNotEqual(timer.executable(), bad)
+                    units = timer.render_units(load())
+                    self.assertTrue(all("ExecStartPre" not in body and "\r" not in body for body in units.values()))
+            with mock.patch.dict(os.environ, {"OSU_EXECUTABLE": "/opt/osu/bin/omarchy-safe-update"}):
+                self.assertIn("ExecStart=/opt/osu/bin/omarchy-safe-update tick", timer.render_units(load())[timer.SERVICE])
+
+    def test_removed_condition_overrides_are_ignored(self) -> None:
+        from osu import conditions
+
+        with TempHome() as env:
+            env.set_metered("yes")
+            with mock.patch.dict(os.environ, {"OSU_METERED": "0", "OSU_NMCLI": "/bin/false"}):
+                self.assertEqual(conditions.metered_state(), "yes")
+
+    def test_uninstall_uses_absolute_sudo(self) -> None:
+        text = (ROOT / "uninstall.sh").read_text(encoding="utf-8")
+        for line in text.splitlines():
+            code = line.split("#", 1)[0]
+            for match in re.finditer(r"(\S*)sudo -n", code):
+                self.assertEqual(match.group(1), "/usr/bin/", line)
+        self.assertIn("/usr/bin/sudo -n", text)
+
+
 class NoSafetyGateEnvOverrideTests(unittest.TestCase):
     GATE_VARS = (
         "OSU_SKIP_NEWS",
@@ -1148,6 +1362,12 @@ class NoSafetyGateEnvOverrideTests(unittest.TestCase):
         "OSU_DOWNLOAD_HELPER",
         "OSU_DOWNLOAD",
         "OSU_PACMAN_LOCK",
+        "OSU_METERED",
+        "OSU_NMCLI",
+        "OSU_POWER_SUPPLY_DIR",
+        "OSU_DISK_PATH",
+        "OSU_ETC_DIR",
+        "OSU_MODULES_DIR",
     )
 
     def test_production_code_reads_no_safety_gate_overrides(self) -> None:

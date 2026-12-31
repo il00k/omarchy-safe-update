@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from osu import flow
 from osu.config import load
+from osu.news import safe_text
 from osu.paths import config_file
 from osu.state import load_state, public_status
 
@@ -17,22 +18,22 @@ InputFn = Callable[[str], str]
 def show_status() -> None:
     state = load_state()
     status = public_status(state)
-    print(f"{status['label']} [{status['color']}]")
+    print(f"{safe_text(status['label'])} [{safe_text(status['color'])}]")
     if status.get("detail"):
-        print(status["detail"])
+        print(safe_text(status["detail"]))
     if status.get("waiting_for"):
-        print("Waiting for: " + "; ".join(status["waiting_for"]))
+        print("Waiting for: " + "; ".join(safe_text(item) for item in status["waiting_for"]))
     categories = status.get("categories") or {}
     packages = list(status.get("packages") or [])
     if packages:
         print("System updates:")
         for line in packages:
-            print(f"  {line}")
+            print(f"  {safe_text(line)}")
     plugins = list(categories.get("plugins") or [])
     if plugins:
         print("Plugin updates:")
         for name in plugins:
-            print(f"  {name}")
+            print(f"  {safe_text(name)}")
 
 
 def show_settings(input_fn: InputFn = input) -> None:

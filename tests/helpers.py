@@ -36,19 +36,22 @@ class TempHome:
             "XDG_CACHE_HOME": str(self.home / ".cache"),
             "XDG_DATA_HOME": str(self.home / ".local" / "share"),
             "OSU_SKIP_SYSTEMCTL": "1",
-            "OSU_METERED": "0",
-            "OSU_POWER_SUPPLY_DIR": str(self.root / "power"),
-            "OSU_DISK_PATH": str(self.root),
-            # Host-independent defaults for the safety gates. Tests that need
-            # a lock, a snapper config, or a pacnew file create them here.
-            "OSU_ETC_DIR": str(self.root / "etc"),
-            "OSU_MODULES_DIR": str(self.root / "modules"),
         }
         (self.root / "etc").mkdir()
         (self.root / "modules" / platform.release()).mkdir(parents=True)
         # The temp folder may sit on a small tmpfs; disk tests patch this lower.
         self._patch("osu.conditions.disk_free_gb", return_value=500.0)
         self._safety_gate_patches()
+        # Host-independent defaults for the wait conditions and health scans.
+        # Tests that need a battery, a metered network, or a pacnew file
+        # change these files, or call set_metered().
+        self.nmcli = self.root / "nmcli"
+        self.set_metered("no")
+        self._patch("osu.conditions.NMCLI_ARGV", (str(self.nmcli),))
+        self._patch("osu.conditions.POWER_SUPPLY_DIR", self.root / "power")
+        self._patch("osu.preflight.DISK_PATH", str(self.root))
+        self._patch("osu.health.ETC_DIR", self.root / "etc")
+        self._patch("osu.health.MODULES_DIR", self.root / "modules")
         power = self.root / "power"
         power.mkdir()
         mains = power / "AC"
@@ -59,6 +62,13 @@ class TempHome:
             self._old[key] = os.environ.get(key)
             os.environ[key] = value
         return self
+
+    def set_metered(self, *values: str) -> Path:
+        """Make the fake nmcli report one GENERAL.METERED line per value."""
+        body = "".join(f"echo 'GENERAL.METERED: {value}'\n" for value in values)
+        self.nmcli.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+        self.nmcli.chmod(0o755)
+        return self.nmcli
 
     def _patch(self, target: str, *args, **kwargs):
         patcher = mock.patch(target, *args, **kwargs)

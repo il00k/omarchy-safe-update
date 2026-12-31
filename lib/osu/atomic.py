@@ -26,7 +26,7 @@ def write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
             os.fsync(handle.fileno())
         os.chmod(tmp_path, mode)
         os.replace(tmp_path, path)
-    except Exception:
+    except BaseException:
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
@@ -46,6 +46,9 @@ def read_json(path: Path, default: Any = None) -> Any:
     if not path.is_file() or path.is_symlink():
         return default
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        # O_NOFOLLOW closes the gap between the symlink check and the open.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
         return default

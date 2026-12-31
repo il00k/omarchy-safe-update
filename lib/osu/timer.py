@@ -43,9 +43,14 @@ def unmanaged_units() -> list[Path]:
     return found
 
 
+def _unit_line_safe(value: str) -> bool:
+    """A newline or control character would let a value add its own unit directives."""
+    return bool(value) and not any(char < " " or char >= "\x7f" for char in value)
+
+
 def executable() -> str:
     override = os.environ.get("OSU_EXECUTABLE")
-    if override:
+    if override and _unit_line_safe(override):
         return override
     candidate = user_bin() / "omarchy-safe-update"
     if candidate.exists():
@@ -55,6 +60,8 @@ def executable() -> str:
 
 def render_units(cfg: dict[str, Any]) -> dict[str, str]:
     exe = executable()
+    if not _unit_line_safe(exe):
+        raise ValueError("the omarchy-safe-update path contains characters a unit file cannot hold")
     calendar = cfg["schedule"]["on_calendar"]
     delay = cfg["schedule"]["randomized_delay"]
     retry = int(cfg["schedule"]["retry_minutes"])

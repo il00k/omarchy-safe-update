@@ -102,22 +102,57 @@ def _hook_text(path: Path) -> str:
     return data.decode("utf-8", "replace")
 
 
+def _invokes_snap_pac_pre(value: str) -> bool:
+    """True when an Exec line runs snap-pac with `pre` as its first argument."""
+    words = value.split("#", 1)[0].split()
+    for index, word in enumerate(words[:-1]):
+        if word.rsplit("/", 1)[-1] == "snap-pac" and words[index + 1] == "pre":
+            return True
+    return False
+
+
+def _covers_every_upgrade(trigger: dict[str, list[str]]) -> bool:
+    return (
+        trigger.get("Type", [""])[-1] == "Package"
+        and "Upgrade" in trigger.get("Operation", [])
+        and "*" in trigger.get("Target", [])
+    )
+
+
 def _is_snap_pac_pre_hook(text: str) -> bool:
+    """True only for a hook that snapshots before every package upgrade and aborts on failure.
+
+    Anything less (a missing AbortOnFail, a narrower trigger, a post-only
+    Exec) means a failed snapshot would not stop the upgrade, so this app
+    must take the snapshot itself.
+    """
     section = ""
-    when_pre = False
-    execs_snap_pac = False
+    triggers: list[dict[str, list[str]]] = []
+    action: dict[str, str] = {}
+    abort_on_fail = False
     for line in _code_lines(text, "#"):
         if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1].strip().lower()
+            section = line[1:-1].strip()
+            if section == "Trigger":
+                triggers.append({})
             continue
-        if section != "action" or "=" not in line:
-            continue
-        key, value = (part.strip() for part in line.split("=", 1))
-        if key == "When" and value == "PreTransaction":
-            when_pre = True
-        elif key == "Exec" and "snap-pac" in value:
-            execs_snap_pac = True
-    return when_pre and execs_snap_pac
+        if "=" in line:
+            key, value = (part.strip() for part in line.split("=", 1))
+        else:
+            key, value = line.strip(), None
+        if section == "Trigger" and value is not None:
+            triggers[-1].setdefault(key, []).append(value)
+        elif section == "Action":
+            if value is None:
+                abort_on_fail = abort_on_fail or key == "AbortOnFail"
+            else:
+                action[key] = value
+    return (
+        abort_on_fail
+        and action.get("When") == "PreTransaction"
+        and _invokes_snap_pac_pre(action.get("Exec", ""))
+        and any(_covers_every_upgrade(trigger) for trigger in triggers)
+    )
 
 
 def pacman_hook_takes_snapshot() -> bool:
