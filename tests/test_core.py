@@ -103,9 +103,52 @@ class AccessibilityTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8")
 
+    BOOL_OPTIONS = (
+        "status_text_labels",
+        "high_contrast",
+        "distinct_shapes",
+        "large_text",
+        "plain_notifications",
+        "reduced_motion",
+    )
+
+    def _assert_all_off(self, access: dict) -> None:
+        self.assertEqual(access["color_palette"], "theme")
+        for key in self.BOOL_OPTIONS:
+            self.assertIs(access[key], False, key)
+        self.assertEqual(set(access), {"color_palette", *self.BOOL_OPTIONS})
+
     def test_default_palette_follows_theme(self) -> None:
-        self.assertEqual(DEFAULTS["accessibility"]["color_palette"], "theme")
-        self.assertTrue(DEFAULTS["accessibility"]["status_text_labels"])
+        self._assert_all_off(DEFAULTS["accessibility"])
+
+    def test_fresh_install_has_every_accessibility_option_off(self) -> None:
+        from osu.accessibility import settings
+
+        shipped = Path(__file__).resolve().parents[1] / "share" / "config.toml"
+        with TempHome():
+            cfg = load()  # no config file at all
+            self._assert_all_off(cfg["accessibility"])
+            self._assert_all_off(settings(cfg))
+        with TempHome() as env:
+            self._write(env, shipped.read_text(encoding="utf-8"))
+            cfg = load()  # the template install.sh copies
+            self._assert_all_off(cfg["accessibility"])
+            self._assert_all_off(settings(cfg))
+        self._assert_all_off(settings({}))
+
+    def test_status_never_relies_on_color_alone(self) -> None:
+        from osu.accessibility import bar_text, settings
+
+        off = settings({})
+        on = {**off, "distinct_shapes": True, "status_text_labels": True}
+        for look in (off, on):
+            texts = {color: bar_text("Updates ready", color, look) for color in ("blue", "orange", "gray")}
+            for text in texts.values():
+                shape, _, rest = text.partition(" ")
+                self.assertTrue(shape and not shape.isalnum(), text)
+                self.assertIn("Updates ready", rest)
+            # Each color has its own shape, so meaning survives without color.
+            self.assertEqual(len({t.split(" ")[0] for t in texts.values()}), 3)
 
     def test_colorblind_palette_toggle(self) -> None:
         with TempHome() as env:
@@ -122,10 +165,12 @@ class AccessibilityTests(unittest.TestCase):
         from osu.accessibility import bar_text, settings
 
         with TempHome() as env:
-            self._write(env, "[accessibility]\nstatus_text_labels = false\ndistinct_shapes = true\n")
+            self._write(env, "[accessibility]\nstatus_text_labels = false\n")
+            self.assertEqual(bar_text("Updates ready", "blue", settings(load())), "▴ Updates ready")
+            self._write(env, "[accessibility]\nstatus_text_labels = true\n")
             look = settings(load())
-            self.assertFalse(look["status_text_labels"])
-            self.assertEqual(bar_text("Updates ready", "blue", look), "▲")
+            self.assertTrue(look["status_text_labels"])
+            self.assertEqual(bar_text("Updates ready", "orange", look), "▪ Updates ready (attention)")
 
     def test_high_contrast_toggle(self) -> None:
         with TempHome() as env:
@@ -136,10 +181,12 @@ class AccessibilityTests(unittest.TestCase):
         from osu.accessibility import bar_text, settings
 
         with TempHome() as env:
-            self._write(env, "[accessibility]\ndistinct_shapes = false\nstatus_text_labels = true\n")
+            self._write(env, "[accessibility]\ndistinct_shapes = true\n")
             look = settings(load())
-            self.assertFalse(look["distinct_shapes"])
-            self.assertEqual(bar_text("Updates ready", "blue", look), "Updates ready")
+            self.assertTrue(look["distinct_shapes"])
+            self.assertEqual(bar_text("Updates ready", "blue", look), "▲ Updates ready")
+            self._write(env, "[accessibility]\ndistinct_shapes = false\n")
+            self.assertEqual(bar_text("Updates ready", "blue", settings(load())), "▴ Updates ready")
 
     def test_large_text_toggle(self) -> None:
         with TempHome() as env:

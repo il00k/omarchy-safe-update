@@ -71,11 +71,11 @@ DEFAULTS: dict[str, Any] = {
     },
     "accessibility": {
         "color_palette": "theme",
-        "status_text_labels": True,
+        "status_text_labels": False,
         "high_contrast": False,
-        "distinct_shapes": True,
+        "distinct_shapes": False,
         "large_text": False,
-        "plain_notifications": True,
+        "plain_notifications": False,
         "reduced_motion": False,
     },
     "disk": {
