@@ -158,6 +158,8 @@ NOTE_FUNCTIONS = (
     "clearActionNote",
     "noteResizeFailure",
     "markActionNoteSeen",
+    "beginViewChange",
+    "endViewChange",
     "leaveView",
     "shownNoteKind",
     "showActionNote",
@@ -190,16 +192,24 @@ const root = {
   popupOpen: true, settingsOpen: false, helpOpen: false, confirming: false,
   actionNote: "", actionNoteKind: "", actionNoteView: "", actionNoteStamp: 0,
   settingsNote: "", settingsNoteFailed: false, settingsNoteSeen: true,
-  settingsNoteStamp: 0, noteStamp: 0,
+  settingsNoteStamp: 0, noteStamp: 0, viewChanging: false,
   saveInFlight: false, saveQueue: [], draftSchedule: "",
   inView: true, noteInViewport: function() { return root.inView; },
   refresh: function() {}, pumpSave: function() {}, bumpFitSession: function() {},
 };
 %s
 %s
-function go(view) {
+function go(view, clampInView) {
+  root.beginViewChange();
   root.settingsOpen = view === "settings";
   root.helpOpen = view === "help";
+  if (clampInView !== undefined) {
+    // A layout clamp scrolls mid-switch; the reset then lands elsewhere.
+    const settled = root.inView;
+    root.inView = clampInView;
+    root.markActionNoteSeen();
+    root.inView = settled;
+  }
   root.leaveView();
 }
 function shown() { return root.showActionNote() ? root.shownNoteText() : ""; }
@@ -557,6 +567,66 @@ out.approveOnSettings = shown();
         self.assertEqual(out["checkingOnOtherView"], "")
         self.assertEqual(out["finished"], "Check finished.")
         self.assertEqual(out["approveOnSettings"], "")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_repeated_generic_resize_failure_shows_over_a_seen_settings_result(self) -> None:
+        out = run_note_scenario("""
+go("settings");
+root.noteResizeFailure("");
+save(0);
+out.settingsNewer = shown();
+root.noteResizeFailure("");
+out.freshGeneric = shown();
+root.clearActionNote("resize");
+
+root.noteResizeFailure("Could not find the Safe Update window to resize it.");
+save(0);
+root.noteResizeFailure("");
+out.freshHelperText = shown();
+""")
+        self.assertEqual(out["settingsNewer"], "Settings saved.")
+        self.assertEqual(out["freshGeneric"], "Could not resize the Safe Update window.")
+        self.assertEqual(out["freshHelperText"], "Could not find the Safe Update window to resize it.")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_view_switch_clamp_does_not_mark_an_offscreen_failure_seen(self) -> None:
+        out = run_note_scenario("""
+root.inView = false;
+go("settings");
+save(1);
+go("help", true);
+out.seenAfterHelpClamp = root.settingsNoteSeen;
+out.help = shown();
+go("settings", true);
+out.seenAfterSettingsClamp = root.settingsNoteSeen;
+out.settings = shown();
+go("status", true);
+out.status = shown();
+root.inView = true;
+go("help");
+out.seenOnceSettled = root.settingsNoteSeen;
+go("status");
+out.afterSeen = shown();
+""")
+        self.assertFalse(out["seenAfterHelpClamp"])
+        self.assertEqual(out["help"], "Settings were not saved.")
+        self.assertFalse(out["seenAfterSettingsClamp"])
+        self.assertEqual(out["settings"], "Settings were not saved.")
+        self.assertEqual(out["status"], "Settings were not saved.")
+        self.assertTrue(out["seenOnceSettled"])
+        self.assertEqual(out["afterSeen"], "")
+
+    def test_view_switches_hold_seen_marks_until_the_scroll_settles(self) -> None:
+        source = WIDGET.read_text(encoding="utf-8")
+        handlers = re.findall(r"onClicked: \{([^{}]*root\.leaveView\(\)[^{}]*)\}", source)
+        self.assertEqual(len(handlers), 5)
+        for body in handlers:
+            self.assertEqual(body.strip().splitlines()[0].strip(), "root.beginViewChange()")
+        self.assertNotIn("onClicked: root.helpOpen = false", source)
+        reveal = qml_function(source, "revealSettings")
+        self.assertIn("root.beginViewChange()", reveal)
+        self.assertIn("Qt.callLater(root.endViewChange)", reveal)
+        self.assertIn("root.viewChanging ||", qml_function(source, "markActionNoteSeen"))
 
     def test_lint_rejects_commons_without_namespace_import(self) -> None:
         broken = """

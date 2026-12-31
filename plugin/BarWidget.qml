@@ -32,6 +32,7 @@ BarWidget {
   property bool settingsNoteSeen: true
   property int settingsNoteStamp: 0
   property int noteStamp: 0
+  property bool viewChanging: false
 
   function close() {
     if (root.settingsNoteSeen)
@@ -238,7 +239,7 @@ BarWidget {
     if (text !== "") {
       root.setActionNote(text, "resize")
     } else if (root.actionNoteKind === "resize" && root.actionNote !== "") {
-      root.actionNoteView = root.currentView()
+      root.setActionNote(root.actionNote, "resize")
     } else {
       root.setActionNote("Could not resize the Safe Update window.", "resize")
     }
@@ -252,7 +253,7 @@ BarWidget {
   }
 
   function markActionNoteSeen() {
-    if (!root.popupOpen || root.settingsNoteSeen || root.shownNoteKind() !== "settings")
+    if (root.viewChanging || !root.popupOpen || root.settingsNoteSeen || root.shownNoteKind() !== "settings")
       return
     if (!root.noteInViewport())
       return
@@ -261,10 +262,21 @@ BarWidget {
     root.settingsNoteStamp = root.noteStamp
   }
 
+  // A view switch can clamp the scroll for a moment before revealSettings()
+  // moves it, so nothing counts as seen until the switch has settled.
+  function beginViewChange() {
+    root.viewChanging = true
+  }
+
+  function endViewChange() {
+    root.viewChanging = false
+    root.markActionNoteSeen()
+  }
+
   function leaveView() {
     if (root.settingsNote !== "" && root.settingsNoteSeen)
       root.clearActionNote("settings")
-    Qt.callLater(root.markActionNoteSeen)
+    Qt.callLater(root.endViewChange)
   }
 
   function shownNoteKind() {
@@ -415,15 +427,17 @@ BarWidget {
   }
 
   function revealSettings() {
+    root.beginViewChange()
     Qt.callLater(function() {
-      if (!root.popupOpen)
-        return
-      if (root.helpOpen)
-        scroller.contentY = Math.max(0, helpBlock.y)
-      else if (root.settingsOpen)
-        scroller.contentY = Math.max(0, settingsBlock.y)
-      else
-        scroller.contentY = 0
+      if (root.popupOpen) {
+        if (root.helpOpen)
+          scroller.contentY = Math.max(0, helpBlock.y)
+        else if (root.settingsOpen)
+          scroller.contentY = Math.max(0, settingsBlock.y)
+        else
+          scroller.contentY = 0
+      }
+      Qt.callLater(root.endViewChange)
     })
   }
 
@@ -1492,6 +1506,7 @@ BarWidget {
           primary: true
           actionEnabled: root.canApprove()
           onClicked: {
+            root.beginViewChange()
             root.settingsOpen = false
             root.helpOpen = false
             root.confirming = true
@@ -1509,6 +1524,7 @@ BarWidget {
           label: "Settings"
           chosen: root.settingsOpen
           onClicked: {
+            root.beginViewChange()
             root.confirming = false
             root.helpOpen = false
             root.settingsOpen = !root.settingsOpen
@@ -1521,6 +1537,7 @@ BarWidget {
           label: "Help"
           chosen: root.helpOpen
           onClicked: {
+            root.beginViewChange()
             root.confirming = false
             root.settingsOpen = false
             root.helpOpen = !root.helpOpen
@@ -2258,7 +2275,11 @@ BarWidget {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 label: "Back"
-                onClicked: root.helpOpen = false
+                onClicked: {
+                  root.beginViewChange()
+                  root.helpOpen = false
+                  root.leaveView()
+                }
               }
             }
 
@@ -2378,7 +2399,11 @@ BarWidget {
               }
               ActionButton {
                 label: "Back"
-                onClicked: root.helpOpen = false
+                onClicked: {
+                  root.beginViewChange()
+                  root.helpOpen = false
+                  root.leaveView()
+                }
               }
             }
           }
