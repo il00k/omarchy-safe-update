@@ -151,13 +151,17 @@ def unknown_widget_button_properties(source: str) -> list[str]:
 
 
 NOTE_FUNCTIONS = (
+    "close",
     "currentView",
+    "noteSettingsResult",
     "setActionNote",
     "clearActionNote",
     "noteResizeFailure",
     "markActionNoteSeen",
     "leaveView",
+    "shownNoteKind",
     "showActionNote",
+    "shownNoteText",
     "finishSave",
 )
 
@@ -181,12 +185,15 @@ def run_note_scenario(steps: str) -> dict:
     functions = "\n".join(qml_function(source, name) for name in NOTE_FUNCTIONS)
     binds = "\n".join("root.%s = %s;" % (name, name) for name in NOTE_FUNCTIONS)
     script = """
-const Qt = { callLater: function() {} };
+const Qt = { callLater: function(fn) { fn(); } };
 const root = {
-  popupOpen: true, settingsOpen: false, helpOpen: false,
-  actionNote: "", actionNoteKind: "", actionNoteView: "", actionNoteSeen: true,
+  popupOpen: true, settingsOpen: false, helpOpen: false, confirming: false,
+  actionNote: "", actionNoteKind: "", actionNoteView: "", actionNoteStamp: 0,
+  settingsNote: "", settingsNoteFailed: false, settingsNoteSeen: true,
+  settingsNoteStamp: 0, noteStamp: 0,
   saveInFlight: false, saveQueue: [], draftSchedule: "",
-  refresh: function() {}, pumpSave: function() {},
+  inView: true, noteInViewport: function() { return root.inView; },
+  refresh: function() {}, pumpSave: function() {}, bumpFitSession: function() {},
 };
 %s
 %s
@@ -195,7 +202,8 @@ function go(view) {
   root.helpOpen = view === "help";
   root.leaveView();
 }
-function shown() { return root.showActionNote() ? root.actionNote : ""; }
+function shown() { return root.showActionNote() ? root.shownNoteText() : ""; }
+function save(code) { root.saveInFlight = true; root.finishSave(code); }
 const out = {};
 %s
 process.stdout.write(JSON.stringify(out));
@@ -386,9 +394,9 @@ root.popupOpen = false;
 root.settingsOpen = false;
 root.finishSave(1);
 root.setActionNote("Check finished.", "check");
-out.keptOverCheck = root.actionNote;
+out.keptOverCheck = root.shownNoteText();
 go("help");
-out.keptBeforeSeen = root.actionNote;
+out.keptBeforeSeen = root.shownNoteText();
 root.helpOpen = false;
 root.popupOpen = true;
 root.markActionNoteSeen();
@@ -402,6 +410,111 @@ out.afterSeenNav = shown();
         self.assertEqual(out["keptBeforeSeen"], "Settings were not saved.")
         self.assertEqual(out["reopened"], "Settings were not saved.")
         self.assertEqual(out["afterSeenNav"], "")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_seen_settings_result_does_not_come_back_after_reopen(self) -> None:
+        out = run_note_scenario("""
+go("settings");
+save(0);
+out.shown = shown();
+root.close();
+root.popupOpen = true;
+root.markActionNoteSeen();
+out.reopened = shown();
+
+root.close();
+save(1);
+root.popupOpen = true;
+root.markActionNoteSeen();
+out.finishedWhileClosed = shown();
+
+root.inView = false;
+go("settings");
+save(1);
+root.close();
+root.inView = true;
+root.popupOpen = true;
+root.markActionNoteSeen();
+out.offscreenAtClose = shown();
+""")
+        self.assertEqual(out["shown"], "Settings saved.")
+        self.assertEqual(out["reopened"], "")
+        self.assertEqual(out["finishedWhileClosed"], "Settings were not saved.")
+        self.assertEqual(out["offscreenAtClose"], "Settings were not saved.")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_offscreen_settings_result_is_not_marked_seen(self) -> None:
+        out = run_note_scenario("""
+root.inView = false;
+go("settings");
+save(1);
+out.seenOffscreen = root.settingsNoteSeen;
+go("help");
+out.helpAfterOffscreen = shown();
+go("status");
+out.statusAfterOffscreen = shown();
+root.inView = true;
+root.markActionNoteSeen();
+out.seenInView = root.settingsNoteSeen;
+go("help");
+out.afterSeen = shown();
+
+root.inView = false;
+go("settings");
+save(1);
+save(0);
+out.successOverUnseenFailure = shown();
+root.inView = true;
+root.markActionNoteSeen();
+save(0);
+out.successAfterSeenFailure = shown();
+""")
+        self.assertFalse(out["seenOffscreen"])
+        self.assertEqual(out["helpAfterOffscreen"], "Settings were not saved.")
+        self.assertEqual(out["statusAfterOffscreen"], "Settings were not saved.")
+        self.assertTrue(out["seenInView"])
+        self.assertEqual(out["afterSeen"], "")
+        self.assertEqual(out["successOverUnseenFailure"], "Settings were not saved.")
+        self.assertEqual(out["successAfterSeenFailure"], "Settings saved.")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_resize_recovery_restores_the_settings_result(self) -> None:
+        out = run_note_scenario("""
+go("settings");
+save(0);
+root.noteResizeFailure("");
+out.resizeOverSeen = shown();
+root.clearActionNote("resize");
+out.restored = shown();
+
+save(1);
+root.noteResizeFailure("Could not find the Safe Update window to resize it.");
+root.clearActionNote("resize");
+out.restoredFailure = shown();
+
+go("help");
+root.noteResizeFailure("");
+root.clearActionNote("resize");
+out.dismissed = shown();
+
+root.inView = false;
+go("settings");
+save(1);
+root.noteResizeFailure("");
+out.unseenWinsOverResize = shown();
+root.inView = true;
+root.markActionNoteSeen();
+out.stillShownOnceSeen = shown();
+root.clearActionNote("resize");
+out.afterRecovery = shown();
+""")
+        self.assertEqual(out["resizeOverSeen"], "Could not resize the Safe Update window.")
+        self.assertEqual(out["restored"], "Settings saved.")
+        self.assertEqual(out["restoredFailure"], "Settings were not saved.")
+        self.assertEqual(out["dismissed"], "")
+        self.assertEqual(out["unseenWinsOverResize"], "Settings were not saved.")
+        self.assertEqual(out["stillShownOnceSeen"], "Settings were not saved.")
+        self.assertEqual(out["afterRecovery"], "Settings were not saved.")
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_resize_errors_and_check_feedback_show_on_their_view(self) -> None:

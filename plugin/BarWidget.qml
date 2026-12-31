@@ -26,9 +26,16 @@ BarWidget {
   property string actionNote: ""
   property string actionNoteKind: ""
   property string actionNoteView: ""
-  property bool actionNoteSeen: true
+  property int actionNoteStamp: 0
+  property string settingsNote: ""
+  property bool settingsNoteFailed: false
+  property bool settingsNoteSeen: true
+  property int settingsNoteStamp: 0
+  property int noteStamp: 0
 
   function close() {
+    if (root.settingsNoteSeen)
+      root.clearActionNote("settings")
     root.popupOpen = false
     root.confirming = false
     root.settingsOpen = false
@@ -189,23 +196,42 @@ BarWidget {
     return "status"
   }
 
-  // kind is settings, resize, check or approve. A settings result shows on
-  // every view and stays until it has been on screen; other notes show only
-  // on the view where they happened.
-  function setActionNote(text, kind) {
-    if (kind !== "settings" && root.actionNoteKind === "settings" && root.actionNote !== "" && !root.actionNoteSeen)
+  // A settings result shows on every view and stays until it has been inside
+  // the visible scroll area; a later success never hides an unseen failure.
+  // Resize, check and approve notes show only on the view where they
+  // happened. The newer note shows, except that an unseen settings result
+  // always wins, and a settings result comes back when a newer note clears.
+  function noteSettingsResult(saved) {
+    if (saved && root.settingsNoteFailed && !root.settingsNoteSeen && root.settingsNote !== "")
       return
+    root.noteStamp += 1
+    root.settingsNote = saved ? "Settings saved." : "Settings were not saved."
+    root.settingsNoteFailed = !saved
+    root.settingsNoteSeen = false
+    root.settingsNoteStamp = root.noteStamp
+    Qt.callLater(root.markActionNoteSeen)
+  }
+
+  function setActionNote(text, kind) {
+    root.noteStamp += 1
     root.actionNote = text
     root.actionNoteKind = kind
     root.actionNoteView = root.currentView()
-    root.actionNoteSeen = root.popupOpen
+    root.actionNoteStamp = root.noteStamp
   }
 
   function clearActionNote(kind) {
+    if (kind === "settings") {
+      root.settingsNote = ""
+      root.settingsNoteFailed = false
+      root.settingsNoteSeen = true
+      return
+    }
     if (root.actionNoteKind !== kind)
       return
     root.actionNote = ""
     root.actionNoteKind = ""
+    Qt.callLater(root.markActionNoteSeen)
   }
 
   function noteResizeFailure(text) {
@@ -213,28 +239,53 @@ BarWidget {
       root.setActionNote(text, "resize")
     } else if (root.actionNoteKind === "resize" && root.actionNote !== "") {
       root.actionNoteView = root.currentView()
-      root.actionNoteSeen = root.popupOpen
     } else {
       root.setActionNote("Could not resize the Safe Update window.", "resize")
     }
   }
 
+  function noteInViewport() {
+    if (!actionNoteBox.visible || actionNoteBox.height <= 0 || scroller.height <= 0)
+      return false
+    var top = actionNoteBox.mapToItem(scroller, 0, 0).y
+    return top >= -1 && top + Math.min(actionNoteBox.height, scroller.height) <= scroller.height + 1
+  }
+
   function markActionNoteSeen() {
-    if (root.popupOpen && root.showActionNote())
-      root.actionNoteSeen = true
+    if (!root.popupOpen || root.settingsNoteSeen || root.shownNoteKind() !== "settings")
+      return
+    if (!root.noteInViewport())
+      return
+    root.noteStamp += 1
+    root.settingsNoteSeen = true
+    root.settingsNoteStamp = root.noteStamp
   }
 
   function leaveView() {
-    if (root.actionNoteKind === "settings" && root.actionNoteSeen)
+    if (root.settingsNote !== "" && root.settingsNoteSeen)
       root.clearActionNote("settings")
+    Qt.callLater(root.markActionNoteSeen)
+  }
+
+  function shownNoteKind() {
+    var hasSettings = root.settingsNote !== ""
+    var hasOther = root.actionNote !== "" && root.actionNoteView === root.currentView()
+    if (hasSettings && (!root.settingsNoteSeen || !hasOther || root.settingsNoteStamp > root.actionNoteStamp))
+      return "settings"
+    if (hasOther)
+      return root.actionNoteKind
+    return ""
   }
 
   function showActionNote() {
-    if (root.actionNote === "")
-      return false
-    if (root.actionNoteKind === "settings")
-      return true
-    return root.actionNoteView === root.currentView()
+    return root.shownNoteKind() !== ""
+  }
+
+  function shownNoteText() {
+    var kind = root.shownNoteKind()
+    if (kind === "settings")
+      return root.settingsNote
+    return kind === "" ? "" : root.actionNote
   }
 
   function secondaryTextColor() {
@@ -859,7 +910,7 @@ BarWidget {
     if (!root.saveInFlight)
       return
     root.saveInFlight = false
-    root.setActionNote(exitCode === 0 ? "Settings saved." : "Settings were not saved.", "settings")
+    root.noteSettingsResult(exitCode === 0)
     if (exitCode !== 0 || root.saveQueue.length === 0)
       root.draftSchedule = ""
     root.refresh()
@@ -1528,6 +1579,11 @@ BarWidget {
         }
         onContentHeightChanged: clampScroll()
         onHeightChanged: clampScroll()
+        onContentYChanged: root.markActionNoteSeen()
+        Connections {
+          target: scroller
+          function onHeightChanged() { Qt.callLater(root.markActionNoteSeen) }
+        }
 
         Column {
           id: column
@@ -2328,6 +2384,7 @@ BarWidget {
           }
 
           Rectangle {
+            id: actionNoteBox
             visible: root.showActionNote()
             width: parent.width
             radius: 8
@@ -2336,6 +2393,9 @@ BarWidget {
             border.color: root.surfaceBorder()
             implicitHeight: actionNoteText.implicitHeight + 16
             height: visible ? implicitHeight : 0
+            onYChanged: Qt.callLater(root.markActionNoteSeen)
+            onHeightChanged: Qt.callLater(root.markActionNoteSeen)
+            onVisibleChanged: Qt.callLater(root.markActionNoteSeen)
             Rectangle {
               anchors.left: parent.left
               anchors.leftMargin: 5
@@ -2355,7 +2415,7 @@ BarWidget {
               anchors.leftMargin: 16
               anchors.rightMargin: 12
               textFormat: Text.PlainText
-              text: root.actionNote
+              text: root.shownNoteText()
               color: root.primaryTextColor()
               font.family: Style.font.family
               font.pixelSize: root.smallSize()
