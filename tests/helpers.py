@@ -52,6 +52,7 @@ class TempHome:
         }
         (self.root / "etc").mkdir()
         (self.root / "modules" / platform.release()).mkdir(parents=True)
+        (self.root / "modules" / platform.release() / "modules.builtin").write_text("", encoding="utf-8")
         # The temp folder may sit on a small tmpfs; disk tests patch this lower.
         self._patch("osu.conditions.disk_free_gb", return_value=500.0)
         self._safety_gate_patches()
@@ -113,9 +114,6 @@ class TempHome:
                 return [str(self.omarchy_update)]
             return list(flow.OMARCHY_UPDATE_ARGV)
 
-        def update_script() -> str | None:
-            return str(self.omarchy_update) if self.omarchy_update is not None else None
-
         def categories(cfg, *, dry_run):
             # A mocked omarchy update never goes on to update host Flatpaks or Snaps.
             if self.omarchy_update is not None:
@@ -140,11 +138,23 @@ class TempHome:
         self._patch("osu.flow.omarchy_update_argv", side_effect=update_argv)
         self._patch("osu.flow._run_separate_category_updates", side_effect=categories)
         self._patch("osu.flow._interactive_terminal", side_effect=lambda: self.interactive)
-        self._patch("osu.snapshot.omarchy_update_script", side_effect=update_script)
+        # Every host path the snapshot check, log reading, lock check and
+        # reboot check would read is moved into the temp root.
         self._patch("osu.snapshot.SNAPPER_CONFIG_DIR", self.root / "snapper-configs")
-        self._patch("osu.snapshot.SYSTEM_HOOK_DIR", self.root / "usr-alpm-hooks")
-        self._patch("osu.snapshot.DEFAULT_HOOK_DIR", self.root / "alpm-hooks")
-        self._patch("osu.snapshot.PACMAN_CONF", self.root / "pacman.conf")
+        self._patch("osu.snapshot.SNAPPER", str(self.root / "missing" / "snapper"))
+        self._patch("osu.snapshot.SNAPSHOTS_DIR", self.root / "snapshots")
+        self._patch("osu.snapshot.BOOT_STORE", self.root / "boot-store")
+        self._patch("osu.snapshot.SYSTEMD_BOOT_MARKER", self.root / "missing" / "20-omarchy-boot")
+        self._patch("osu.updatelog.OMARCHY_UPDATE_LOG", self.root / "omarchy-update.log")
+        self._patch("osu.updatelog.PACMAN_LOG", self.root / "pacman.log")
+        self._patch("osu.preflight.FREE_SPACE_COMMAND", str(self.root / "missing" / "free-space"))
+        self._patch("osu.preflight.update_lock_paths", side_effect=lambda: [self.root / "run" / "omarchy-update.lock"])
+        self.pacman_qo = self.root / "pacman-qo"
+        self.pacman_qo.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.pacman_qo.chmod(0o755)
+        self._patch("osu.health.PACMAN", str(self.pacman_qo))
+        (self.root / "proc").mkdir()
+        self._patch("osu.health.PROC_DIR", self.root / "proc")
         self._patch("osu.recovery.PACMAN_LOCK", self.root / "db.lck")
         self._patch("osu.download.download_system", side_effect=download_system)
         self._patch("osu.check.arch_news", side_effect=arch_news)

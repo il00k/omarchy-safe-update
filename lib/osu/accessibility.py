@@ -64,7 +64,17 @@ ICON_GLYPHS = {
     "error": "■",
 }
 
-ERROR_LABELS = {"Check failed", "Failed", "Stopped", "Needs attention", "Status unavailable"}
+ERROR_LABELS = {
+    "Check failed",
+    "Failed",
+    "Stopped",
+    "Needs attention",
+    "Status unavailable",
+    "Package conflict",
+    "Interrupted",
+}
+# Finished, but something needs a look: never the "up to date" shape.
+WARNING_LABELS = {"Finished with warnings"}
 
 
 def icon_state(status: dict[str, Any]) -> str:
@@ -75,7 +85,7 @@ def icon_state(status: dict[str, Any]) -> str:
         return "error"
     if phase in {"paused", "checking", "cancelled"}:
         return "current"
-    if status.get("retry_needed") or phase == "waiting":
+    if status.get("retry_needed") or phase == "waiting" or label in WARNING_LABELS:
         return "retry"
     categories = status.get("categories") or {}
     notices = list(categories.get("plugins") or []) + list(categories.get("themes") or [])

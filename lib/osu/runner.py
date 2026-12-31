@@ -26,6 +26,7 @@ SAFE_ENV_DROP = (
     "BASH_ENV",
     "ENV",
     "CDPATH",
+    "SNAP_PAC_SKIP",
     "IFS",
 )
 

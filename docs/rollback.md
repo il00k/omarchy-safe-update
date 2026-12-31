@@ -2,14 +2,29 @@
 
 If an update leaves the computer in a bad state, you have two separate recoveries:
 
-1. **System snapshot** — a Snapper snapshot from before the update, taken by this app or by an active snap-pac pacman hook. This restores the system, not your home folder.
-2. **Config backup** — this app's copy of `~/.config`, taken just before install.
+1. **System snapshot**: the Snapper snapshot that Omarchy's own `omarchy update` takes before it changes any package. This restores the system, not your home folder.
+2. **Config backup**: this app's copy of `~/.config`, taken just before install.
 
 A snapshot does not restore `~/.config`. Restore the matching config backup if needed.
 
 ## Before install
 
-If `backup.require_snapshot` is true (the default), install stops when Snapper or its `root` config is missing. Omarchy's own snapshot attempt does not count, because `omarchy update` carries on when it fails. Unless an active snap-pac `PreTransaction` hook takes the snapshot, this app runs `sudo snapper create` in the approval terminal first and stops the install if that fails.
+This app never takes a snapshot itself and never runs `snapper` as root. `omarchy update` runs `omarchy-snapshot create` first, so the snapshot comes from Omarchy.
+
+Before the update, this app checks that Omarchy's snapshot can work:
+
+- `/usr/bin/snapper` is installed
+- Snapper has a `root` config (`/etc/snapper/configs/root`)
+- `omarchy-snapshot` is on your path
+
+When all three are there, status says **Omarchy will snapshot first.** When one is missing, status shows a warning that says which one and how to set Snapper up:
+
+```bash
+sudo pacman -S snapper    # only if snapper is missing
+sudo bash -euo pipefail "${OMARCHY_PATH:-/usr/share/omarchy}/install/config/snapper.sh"
+```
+
+That warning never blocks a check or a download. With `backup.require_snapshot = true` (the default), the install itself stops before anything runs, so an update never starts without a rollback point. Set `backup.require_snapshot = false` only if you accept updating without one.
 
 Just before `omarchy update`, this app writes a backup of `~/.config` under:
 
@@ -17,21 +32,45 @@ Just before `omarchy update`, this app writes a backup of `~/.config` under:
 
 The newest backups are kept (`backup.keep`, default 5). The files are readable only by your user.
 
+## After install: was a snapshot taken?
+
+Omarchy continues its update when its snapshot fails, so this app checks afterwards. It reads the newest root snapshot number before and after the update, without sudo, from the first place it can read:
+
+1. `/.snapshots` (usually readable only by root)
+2. `snapper -c root list` (works only when Snapper allows your user)
+3. `/var/lib/omarchy/boot/entries`, the snapshot boot entries Omarchy keeps for systemd-boot
+
+If none of these show a new number, it falls back to what Omarchy printed in `/tmp/omarchy-update.log` for this run, in your Omarchy language.
+
+Status then says one of:
+
+- **Omarchy took snapshot N before the update.** The number is stored as `snapshot_number`.
+- **Omarchy reported a new snapshot** but its number could not be read without sudo. This includes a snapshot whose systemd-boot entry could not be built: the snapshot exists, but it may be missing from the boot menu, so find it with `omarchy snapshot list`.
+- **No snapshot was taken.** Rollback to a snapshot is not offered.
+- **Could not confirm.** Rollback steps are shown, with a note to check the boot menu's snapshot list.
+
+When Snapper was set up but no new snapshot was seen, a successful update is reported as **Finished with warnings**, never as a clean finish. The transcript keeps the first and last 4 MiB of a very long run, so the snapshot result printed at the start is still found.
+
 ## See how to roll back
 
 ```bash
 omarchy-safe-update rollback
 ```
 
-That prints Omarchy's snapshot steps and the path of the latest config backup. It does not change the system.
+That prints the snapshot steps for both boot loaders Omarchy supports, the one this computer uses first, with the last snapshot number filled in when it is known. It also prints the path of the latest config backup. It does not change the system.
 
-Typical snapshot recovery:
+**Limine:**
 
-- New installs: Super+Space, then **System > Snapshots**, and pick the snapshot from before the update.
-- Or hold Space while the machine starts and choose that snapshot.
-- Older Limine installs: press a key as Limine starts and pick the snapshot.
+1. Reboot and open **Snapshots** in the Limine boot menu.
+2. Pick the snapshot from before the update.
+3. Once it boots and looks right, make it permanent: `omarchy snapshot restore`
 
-Then, if the snapshot looks right, make it the system with Omarchy's restore action.
+**systemd-boot:**
+
+1. Boot it once: `omarchy snapshot boot <N>`
+2. Once it looks right, make it permanent: `omarchy snapshot restore <N>`
+
+`omarchy snapshot list` shows the snapshot numbers. From Omarchy you can also use Super+Space, then **System > Snapshots**.
 
 ## Restore `~/.config`
 
@@ -58,11 +97,16 @@ omarchy-safe-update rollback
 
 Fix the failed item if it is simple, such as a service that needs a restart after a desktop update. If the computer is unusable, restore the snapshot, then restore `~/.config` if your settings look wrong.
 
-## If `omarchy update` fails
+## If `omarchy update` stops with an error
 
-The bar says **Failed**. Omarchy may already have made a snapshot. Do not start a second update until you know the first one stopped. Use `omarchy-safe-update rollback` and Omarchy's own recovery steps.
+This app reads `/var/log/pacman.log` before and after the run to tell two cases apart:
 
-Cancel cannot stop an update that has already started. Let it finish, then recover if needed.
+- **No package changed** (for example a package conflict, too little free space, or another Omarchy update already running). Status says **Failed** or **Package conflict**, gives the reason, and says nothing was installed. For a package conflict, run `omarchy update` in a terminal yourself so pacman can ask which package to keep.
+- **Packages already changed** (for example Omarchy's boot-file check failed after the upgrade, or the update was interrupted, hung up, or terminated). Status says **Needs attention**. This app never says "nothing was installed" here. It runs the health checks and shows the exact reason and the rollback steps. If the boot files did not pass verification, do not reboot until `omarchy update` completes.
+
+If `pacman.log` cannot be read, this app assumes packages may have changed. When Omarchy says another update is already running (it prints that to the terminal, before its log starts), this run changed nothing, so any `pacman.log` lines belong to the other update and are never checked or claimed. After a failed run, the restart notice and news window are based only on what `pacman.log` shows actually changed, not on the planned list.
+
+Do not start a second update until you know the first one stopped. Cancel cannot stop an update that has already started. Let it finish, then recover if needed.
 
 ## History
 
@@ -70,4 +114,4 @@ Cancel cannot stop an update that has already started. Let it finish, then recov
 omarchy-safe-update history
 ```
 
-History is a short log of checks, installs, and health results. It is kept for about 90 days.
+History is a short log of checks, installs, snapshots, warnings, and health results. It is kept for about 90 days.

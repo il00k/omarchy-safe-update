@@ -56,21 +56,6 @@ def cmd_status(args: argparse.Namespace) -> int:
     from osu.progress import load_progress
 
     status["progress"] = load_progress(mode=str(status.get("mode") or "notify"))
-    if args.waybar:
-        classes = [status["color"] if status["color"] in {"blue", "orange", "gray"} else "gray"]
-        classes.append(look["color_palette"])
-        if look["high_contrast"]:
-            classes.append("high-contrast")
-        if look["large_text"]:
-            classes.append("large-text")
-        payload = {
-            "text": status["bar_text"],
-            "class": " ".join(classes),
-            "tooltip": status["detail"] or status["label"],
-            "alt": status["phase"],
-        }
-        print(json.dumps(payload))
-        return 0
     if args.json:
         print(json.dumps(status, indent=2))
         return 0
@@ -79,6 +64,10 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(safe_text(status["detail"]))
     if status.get("waiting_for"):
         print("Waiting for: " + "; ".join(safe_text(item) for item in status["waiting_for"]))
+    if status.get("snapshot_detail"):
+        print("Snapshot: " + safe_text(status["snapshot_detail"]))
+    for warning in status.get("update_warnings") or []:
+        print("Warning: " + safe_text(warning))
     if status["recovery"]["detected"]:
         print(safe_text(status["recovery"]["summary"]))
         for step in status["recovery"]["steps"]:
@@ -146,7 +135,12 @@ def cmd_health(_args: argparse.Namespace) -> int:
 
 
 def cmd_rollback(_args: argparse.Namespace) -> int:
-    print(snapshot.rollback_instructions())
+    from osu.state import load_state
+
+    last = load_state()
+    number = last.get("snapshot_number")
+    known = last.get("snapshot_taken") and isinstance(number, int) and not isinstance(number, bool)
+    print(snapshot.rollback_instructions(number if known else None))
     latest = backup.latest_backup()
     if latest:
         print(f"Latest ~/.config backup: {latest}")
@@ -323,7 +317,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = sub.add_parser("status", help="show current status")
     status.add_argument("--json", action="store_true")
-    status.add_argument("--waybar", action="store_true")
     status.set_defaults(func=cmd_status)
 
     approve = sub.add_parser("approve", help="approve and start the update")

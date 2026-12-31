@@ -200,10 +200,54 @@ def modules_dir() -> Path:
     return MODULES_DIR
 
 
-def reboot_needed(updated: list[str], kernel: str | None = None) -> tuple[bool, str]:
+# pacman is run only as `pacman -Qo`, a read-only ownership query. Tests patch these.
+PACMAN = "/usr/bin/pacman"
+PROC_DIR = Path("/proc")
+
+
+def kernel_package_owns(path: Path, runner: Runner = run) -> bool:
+    result = runner([PACMAN, "-Qo", "--", str(path)], timeout=15)
+    return result.ok
+
+
+def reboot_required_flag() -> Path:
+    return Path.home() / ".local" / "state" / "omarchy" / "reboot-required"
+
+
+def hyprland_replaced(proc: Path | None = None) -> bool:
+    """True when a running Hyprland's executable was replaced on disk."""
+    root = proc or PROC_DIR
+    try:
+        pids = [name for name in os.listdir(root) if name.isdigit()]
+    except OSError:
+        return False
+    for pid in pids:
+        try:
+            comm = (root / pid / "comm").read_text(encoding="utf-8", errors="replace").strip()
+            if comm != "Hyprland":
+                continue
+            exe = os.readlink(root / pid / "exe")
+        except OSError:
+            continue
+        if "(deleted)" in exe:
+            return True
+    return False
+
+
+def reboot_needed(updated: list[str], kernel: str | None = None, runner: Runner = run) -> tuple[bool, str]:
+    """The same three signals omarchy-update-restart uses, then this app's package list.
+
+    Every kernel package owns modules.builtin for its version, so a running
+    kernel whose modules.builtin is gone or unowned was upgraded or removed.
+    """
     running = kernel or platform.release()
-    if not (modules_dir() / running).is_dir():
-        return True, f"the running kernel {running} is no longer installed"
+    builtin = modules_dir() / running / "modules.builtin"
+    if not builtin.is_file() or not kernel_package_owns(builtin, runner):
+        return True, f"the running kernel {running} was updated or removed"
+    if reboot_required_flag().is_file():
+        return True, "Omarchy marked a reboot as required"
+    if hyprland_replaced():
+        return True, "Hyprland was updated while it was running"
     if needs_reboot(updated):
         return True, "the kernel, firmware, or core libraries changed"
     return False, "no restart needed"
@@ -214,8 +258,9 @@ def post_update_report(
     *,
     updated: list[str],
     pacnew_before: list[str],
+    runner: Runner = run,
 ) -> dict[str, Any]:
-    reboot, reboot_detail = reboot_needed(updated)
+    reboot, reboot_detail = reboot_needed(updated, runner=runner)
     found = pacnew_files()
     failed = next((item["units"] for item in results if item["name"] == "failed_units"), [])
     return {

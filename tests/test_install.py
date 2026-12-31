@@ -52,10 +52,18 @@ class InstallTests(unittest.TestCase):
             lua_rule = hypr / "omarchy-safe-update.lua"
             self.assertTrue(lua_rule.is_file())
             self.assertIn("Omarchy Safe Update", lua_rule.read_text(encoding="utf-8"))
-            lua_main = (hypr / "hyprland.lua").read_text(encoding="utf-8")
-            self.assertEqual(lua_main.count('require("hypr.omarchy-safe-update")'), 1)
+            # omarchy-refresh-hyprland overwrites hyprland.lua, so install never edits it.
+            self.assertEqual((hypr / "hyprland.lua").read_text(encoding="utf-8"), 'require("hypr.bindings")\n')
+            self.assertIn('require("hypr.omarchy-safe-update")', again.stdout)
+            self.assertIn("omarchy-refresh-hyprland", again.stdout)
+            self.assertFalse((hypr / "omarchy-safe-update.conf").exists())
+            prefix = home / ".local" / "share" / "omarchy-safe-update"
+            self.assertFalse((prefix / "waybar").exists())
+            # Once the user has added the line, the installer stops asking.
+            (hypr / "hyprland.lua").write_text('require("hypr.bindings")\nrequire("hypr.omarchy-safe-update")\n', encoding="utf-8")
             third = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
             self.assertEqual(third.returncode, 0, third.stderr + third.stdout)
+            self.assertNotIn("add this line", third.stdout)
             self.assertEqual((hypr / "hyprland.lua").read_text(encoding="utf-8").count('require("hypr.omarchy-safe-update")'), 1)
             menu = subprocess.run([str(binary), "menu"], env=env, input="4\n", capture_output=True, text=True)
             self.assertEqual(menu.returncode, 0, menu.stderr)
@@ -99,7 +107,9 @@ class InstallTests(unittest.TestCase):
             install = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
             self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
             self.assertTrue((hypr / "hyprland.lua").is_symlink())
-            self.assertIn('require("hypr.omarchy-safe-update")', real.read_text(encoding="utf-8"))
+            self.assertEqual(real.read_text(encoding="utf-8"), 'require("hypr.bindings")\n')
+            # The user adds the line to their real file; uninstall drops it there.
+            real.write_text('require("hypr.bindings")\nrequire("hypr.omarchy-safe-update")\n', encoding="utf-8")
             uninstall = subprocess.run(["bash", str(ROOT / "uninstall.sh")], env=env, capture_output=True, text=True)
             self.assertEqual(uninstall.returncode, 0, uninstall.stderr + uninstall.stdout)
             self.assertTrue((hypr / "hyprland.lua").is_symlink())
@@ -125,9 +135,10 @@ class InstallTests(unittest.TestCase):
                 }
             )
             install = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
-            self.assertNotEqual(install.returncode, 0)
+            # The .conf rule is no longer written, so a foreign one is left alone.
+            self.assertEqual(install.returncode, 0, install.stderr + install.stdout)
             self.assertEqual(foreign.read_text(encoding="utf-8"), "keep me\n")
-            foreign.unlink()
+            (hypr / "omarchy-safe-update.lua").unlink()
             target = home / "foreign.lua"
             target.write_text("keep link\n", encoding="utf-8")
             link = hypr / "omarchy-safe-update.lua"
@@ -163,6 +174,76 @@ class InstallTests(unittest.TestCase):
             self.assertIn('require("hypr.looknfeel")', leftover)
             self.assertIn("keep hypr.omarchy-safe-update note", leftover)
             self.assertNotIn('require("hypr.omarchy-safe-update")', leftover)
+
+    def _uninstall(self, home: Path) -> subprocess.CompletedProcess:
+        env = os.environ.copy()
+        env.update(
+            {
+                "HOME": str(home),
+                "XDG_CONFIG_HOME": str(home / ".config"),
+                "XDG_STATE_HOME": str(home / ".local" / "state"),
+                "XDG_DATA_HOME": str(home / ".local" / "share"),
+                "OSU_SKIP_SYSTEMCTL": "1",
+            }
+        )
+        return subprocess.run(["bash", str(ROOT / "uninstall.sh")], env=env, capture_output=True, text=True)
+
+    def test_uninstall_matches_require_variants_and_keeps_comments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            hypr = home / ".config" / "hypr"
+            hypr.mkdir(parents=True)
+            main = hypr / "hyprland.lua"
+            main.write_text(
+                "require('hypr.omarchy-safe-update')\n"
+                'require("hypr.omarchy-safe-update"); -- float the window\n'
+                '-- require("hypr.omarchy-safe-update")\n'
+                'require("hypr.bindings")\n',
+                encoding="utf-8",
+            )
+            done = self._uninstall(home)
+            self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+            self.assertEqual(main.read_text(encoding="utf-8"), '-- require("hypr.omarchy-safe-update")\nrequire("hypr.bindings")\n')
+
+    def test_uninstall_keeps_the_require_line_when_the_rule_file_is_foreign(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            hypr = home / ".config" / "hypr"
+            hypr.mkdir(parents=True)
+            (hypr / "omarchy-safe-update.lua").write_text("-- mine\n", encoding="utf-8")
+            main = hypr / "hyprland.lua"
+            main.write_text('require("hypr.omarchy-safe-update")\n', encoding="utf-8")
+            done = self._uninstall(home)
+            self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+            self.assertEqual(main.read_text(encoding="utf-8"), 'require("hypr.omarchy-safe-update")\n')
+            self.assertTrue((hypr / "omarchy-safe-update.lua").exists())
+
+    def test_uninstall_removes_the_legacy_conf_rule_and_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            hypr = home / ".config" / "hypr"
+            hypr.mkdir(parents=True)
+            conf_rule = hypr / "omarchy-safe-update.conf"
+            conf_rule.write_text("# Managed by omarchy-safe-update. Do not edit; reinstall to restore.\n", encoding="utf-8")
+            conf_main = hypr / "hyprland.conf"
+            conf_main.write_text(
+                f"source = keep.conf\n# BEGIN omarchy-safe-update\nsource = {conf_rule}\n# END omarchy-safe-update\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env.update(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
+                    "XDG_STATE_HOME": str(home / ".local" / "state"),
+                    "XDG_DATA_HOME": str(home / ".local" / "share"),
+                    "OSU_SKIP_SYSTEMCTL": "1",
+                }
+            )
+            uninstall = subprocess.run(["bash", str(ROOT / "uninstall.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(uninstall.returncode, 0, uninstall.stderr + uninstall.stdout)
+            self.assertFalse(conf_rule.exists())
+            self.assertEqual(conf_main.read_text(encoding="utf-8"), "source = keep.conf\n")
 
     def test_first_install_rescans_then_enables_widget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

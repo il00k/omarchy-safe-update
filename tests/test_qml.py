@@ -316,6 +316,7 @@ V11_FUNCTIONS = (
     "toneColor",
     "toneTextColor",
     "iconState",
+    "iconGlyph",
     "statusTitle",
     "canApprove",
     "isInitialLoading",
@@ -338,6 +339,8 @@ V11_FUNCTIONS = (
     "preflightAllOk",
     "preflightLabel",
     "snapshotBadgeInfo",
+    "snapshotTarget",
+    "rollbackSnapshotInfo",
     "systemItems",
     "pluginItems",
     "themeItems",
@@ -356,8 +359,13 @@ V11_FUNCTIONS = (
     "failedUnitsList",
     "pacnewFilesList",
     "hasHealthReport",
+    "updateWarningsList",
+    "hasUpdateWarnings",
+    "isFinishedWithWarnings",
     "hasFailedHealth",
     "healthPassed",
+    "showHealthCard",
+    "showRollbackBox",
     "healthCheckLabel",
     "recoveryInfo",
     "hasRecovery",
@@ -373,6 +381,7 @@ V11_FUNCTIONS = (
     "approveBlockedReason",
     "showHealthHeadline",
     "healthIsLatest",
+    "isUnrelatedFailure",
     "healthFailureIsCurrent",
     "staleDuringCheck",
     "openExternal",
@@ -1049,10 +1058,12 @@ root.statusData = {
   preflight: [
     { name: "power", ok: false, blocking: true, detail: "on battery at 18%; plug in or charge to 30%" },
     { name: "disk", ok: true, blocking: false, detail: "45.0 GB free (needs 10 GB)" },
+    { name: "omarchy_update_lock", ok: true, blocking: false, detail: "no other Omarchy update is running" },
     { name: "pacman_lock", ok: true, blocking: false, detail: "pacman is not locked" },
-    { name: "keyring", ok: true, blocking: false, detail: "the keyring is current for this update" },
+    { name: "snapshot", ok: true, blocking: false, detail: "Omarchy will snapshot first." },
   ],
-  snapshot_strategy: "osu-managed",
+  snapshot_strategy: "omarchy",
+  snapshot_configured: true,
   categories: { mise: ["node"], firmware: ["BIOS"] },
 };
 out.readyBlocked = {
@@ -1225,8 +1236,8 @@ out.checkFailed = {
         self.assertEqual(rb["shortDate"], "Dec 28, 2026")
         self.assertFalse(rb["preflightAllOk"])
         self.assertEqual(rb["preflightFailing"], ["Power"])
-        self.assertEqual(rb["preflightPassingCount"], 3)
-        self.assertEqual(rb["snapshotBadge"]["label"], "Snapshot ready")
+        self.assertEqual(rb["preflightPassingCount"], 4)
+        self.assertEqual(rb["snapshotBadge"]["label"], "Omarchy will snapshot first")
         self.assertTrue(rb["reboot"])
         self.assertEqual(rb["rowNames"], ["linux", "mesa", "ripgrep"])
         self.assertEqual(rb["firstRowVersion"], "6.12.1-1 → 6.12.2-1")
@@ -1492,7 +1503,7 @@ out.mixed = run([
   { name: "power", ok: false, blocking: true },
   { name: "disk", ok: false, blocking: false },
   { name: "pacman_lock", ok: false, blocking: false },
-  { name: "keyring", ok: true, blocking: false },
+  { name: "omarchy_update_lock", ok: true, blocking: false },
 ], false);
 out.warningsOnly = run([
   { name: "power", ok: false, blocking: false },
@@ -1506,7 +1517,7 @@ out.flagNoRows = run([{ name: "disk", ok: true, blocking: false }], false);
 out.pass = run([
   { name: "power", ok: true, blocking: false },
   { name: "snapshot", ok: true, blocking: false },
-], true, "osu-managed");
+], true, "omarchy");
 """)
         self.assertEqual(
             out["mixed"]["badges"],
@@ -1584,11 +1595,27 @@ out.readyHero = root.heroDetailText();
         self.assertEqual(out["readyHero"], "2 updates are ready.")
 
         source = WIDGET.read_text(encoding="utf-8")
-        # Rollback guidance is numbered steps, each command on its own
-        # non-wrapping monospace line.
-        box = source[source.index("id: healthRollbackBox") : source.index("id: healthRollbackBox") + 2500]
-        for command in ("omarchy-safe-update rollback", "omarchy-safe-update recover", "omarchy-safe-update restore-config"):
-            self.assertIn('command: "%s"' % command, box)
+        # Rollback guidance is numbered steps covering Limine and systemd-boot,
+        # each command on its own non-wrapping monospace line.
+        box_start = source.index("id: healthRollbackBox")
+        box = source[box_start : source.index("Rectangle {", box_start + 1)]
+        for command in (
+            'command: "omarchy snapshot restore"',
+            'command: "omarchy snapshot list"',
+            'command: "omarchy snapshot boot " + root.snapshotTarget()',
+            'command: "omarchy snapshot restore " + root.snapshotTarget()',
+            'command: "omarchy-safe-update rollback"',
+            'command: "omarchy-safe-update recover"',
+            'command: "omarchy-safe-update restore-config"',
+        ):
+            self.assertIn(command, box)
+        self.assertIn("Limine:", box)
+        self.assertIn("systemd-boot:", box)
+        self.assertIn("knownSnapshot", box)
+        self.assertIn("bootEntryMissing", box)
+        self.assertIn("showBootCommands", box)
+        self.assertIn("root.rollbackSnapshotInfo()", box)
+        self.assertIn("boot entry could not be built", box)
         step = source[source.index("component CommandStep") : source.index("component UpdateCard")]
         self.assertIn('font.family: "monospace"', step)
         self.assertIn("wrapMode: Text.NoWrap", step)
@@ -1633,6 +1660,527 @@ out.off = { look: root.look(), badges: root.preflightHeaderBadges(), heroGlyph: 
         self.assertIn("Math.max(196, Math.ceil(approveLabelMeasure.advanceWidth) + 44)", source)
         self.assertIn("function cardPadY()", source)
         self.assertGreaterEqual(source.count("flushLeft: true"), 3)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_v11_omarchy_pipeline_states_badges_and_warnings(self) -> None:
+        out = run_v11_scenario(r"""
+// 1. Snapshot badge strategies (omarchy, unavailable, skipped, dead strategies)
+function badgeFor(data) {
+  root.statusData = data;
+  return root.snapshotBadgeInfo();
+}
+out.snapOmarchyOk = badgeFor({ snapshot_strategy: "omarchy", snapshot_configured: true });
+out.snapUnavailable = badgeFor({ snapshot_strategy: "unavailable", snapshot_configured: false });
+out.snapSkipped = badgeFor({ snapshot_strategy: "skipped", snapshot_configured: false });
+out.snapDeadHook = badgeFor({ snapshot_strategy: "pacman-hook" });
+out.snapDeadOsu = badgeFor({ snapshot_strategy: "osu-managed" });
+out.snapEmpty = badgeFor({ snapshot_strategy: "" });
+
+// 2. Snapshot target & rollbackSnapshotInfo (matches _print_rollback() + boot entry missing)
+root.statusData = { snapshot_number: 42 };
+out.targetNum = root.snapshotTarget();
+root.statusData = { snapshot_number: null };
+out.targetNone = root.snapshotTarget();
+root.statusData = { snapshot_number: 0 };
+out.targetZero = root.snapshotTarget();
+root.statusData = { snapshot_number: "bad;rm" };
+out.targetBad = root.snapshotTarget();
+
+function rbInfo(data) {
+  root.statusData = data;
+  return root.rollbackSnapshotInfo();
+}
+out.rbTaken = rbInfo({ snapshot_taken: true, snapshot_status: "taken", snapshot_boot_entry_missing: false });
+out.rbBootMissing = rbInfo({ snapshot_taken: true, snapshot_status: "taken", snapshot_boot_entry_missing: true });
+out.rbUnknown = rbInfo({ snapshot_taken: false, snapshot_status: "unknown", snapshot_boot_entry_missing: false });
+out.rbNotTaken = rbInfo({ snapshot_taken: false, snapshot_status: "not_taken" });
+out.rbEmptyStatus = rbInfo({ snapshot_taken: false, snapshot_status: "" });
+out.rbMissingFields = rbInfo({});
+out.rbEmptyWithStaleBootFlag = rbInfo({ snapshot_taken: false, snapshot_status: "", snapshot_boot_entry_missing: true });
+
+// 3. New preflight labels & removed keyring label
+out.pfLabels = {
+  lock: root.preflightLabel("omarchy_update_lock"),
+  snapshot: root.preflightLabel("snapshot"),
+  power: root.preflightLabel("power"),
+  disk: root.preflightLabel("disk"),
+  pacmanLock: root.preflightLabel("pacman_lock"),
+  fallbackKeyring: root.preflightLabel("keyring"),
+};
+
+// 4. Package conflict (error icon, clear detail, approval blocked, error card shown)
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Package conflict",
+  detail: "Package conflict — pacman could not resolve it non-interactively. Run omarchy update in a terminal so pacman can ask which package to keep. Nothing was installed.",
+  packages_changed: false,
+};
+out.conflict = {
+  iconState: root.iconState(),
+  iconGlyph: root.iconGlyph(),
+  heroState: root.heroState(),
+  heroGlyph: root.heroGlyph(),
+  title: root.statusTitle(),
+  errorState: root.hasErrorState(),
+  errorCard: root.showErrorCard(),
+  errorTitle: root.errorStateTitle(),
+  heroDetail: root.heroDetailText(),
+  canApprove: root.canApprove(),
+  approveReason: root.approveBlockedReason(),
+};
+
+// 5. Interrupted without explicit recovery object still maps to error + recovery
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Interrupted",
+  detail: "The last update stopped while it was installing.",
+};
+out.interrupted = {
+  iconState: root.iconState(),
+  iconGlyph: root.iconGlyph(),
+  heroState: root.heroState(),
+  heroGlyph: root.heroGlyph(),
+  hasRecovery: root.hasRecovery(),
+  title: root.statusTitle(),
+  canApprove: root.canApprove(),
+  steps: root.recoverySteps(),
+};
+
+// 6. Finished with warnings (warning ◆ icon, distinct from clean Health passed ●)
+root.statusData = {
+  phase: "idle",
+  checked: true,
+  label: "Finished with warnings",
+  detail: "The last update finished with warnings. Health checks passed.",
+  last_update_at: "2026-12-31T01:05:00Z",
+  last_check: "2026-12-31T01:00:00Z",
+  health_results: [{ name: "network", ok: true, detail: "network lookup works" }],
+  update_warnings: [
+    "mise failed to update node.",
+    "This app could not confirm whether Omarchy took a snapshot. Check the boot menu's snapshot list.",
+  ],
+};
+out.warnWithHealth = {
+  iconState: root.iconState(),
+  iconGlyph: root.iconGlyph(),
+  heroState: root.heroState(),
+  heroGlyph: root.heroGlyph(),
+  title: root.statusTitle(),
+  hasWarnings: root.hasUpdateWarnings(),
+  warnings: root.updateWarningsList(),
+  isFinishedWarn: root.isFinishedWithWarnings(),
+  upToDateEmpty: root.isUpToDateEmpty(),
+  showRollback: root.showRollbackBox(),
+};
+
+// Finished with warnings even when no health_results exist and plugin notices remain
+root.statusData = {
+  phase: "idle",
+  checked: true,
+  label: "Finished with warnings",
+  categories: { plugins: ["demo 1 -> 2"] },
+  update_warnings: ["AUR update reported an error."],
+};
+out.warnNoHealth = {
+  iconState: root.iconState(),
+  iconGlyph: root.iconGlyph(),
+  heroState: root.heroState(),
+  heroGlyph: root.heroGlyph(),
+  title: root.statusTitle(),
+  hasWarnings: root.hasUpdateWarnings(),
+  upToDateEmpty: root.isUpToDateEmpty(),
+};
+
+// Clean Health passed comparison (● bar icon, ✓ hero glyph, no warnings)
+root.statusData = {
+  phase: "idle",
+  checked: true,
+  label: "No updates",
+  last_update_at: "2026-12-31T01:05:00Z",
+  last_check: "2026-12-31T01:00:00Z",
+  health_results: [{ name: "network", ok: true, detail: "network lookup works" }],
+  update_warnings: [],
+};
+out.cleanHealth = {
+  iconState: root.iconState(),
+  iconGlyph: root.iconGlyph(),
+  heroState: root.heroState(),
+  heroGlyph: root.heroGlyph(),
+  title: root.statusTitle(),
+  hasWarnings: root.hasUpdateWarnings(),
+  showRollback: root.showRollbackBox(),
+};
+
+// Stale health & snapshot on unrelated failures must NOT show rollback box or health card
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Check failed",
+  detail: "network down",
+  snapshot_number: 42,
+  last_update_at: "2026-12-30T10:00:00Z",
+  last_check: "2026-12-30T09:00:00Z",
+  health_results: [{ name: "network", ok: true, detail: "ok" }],
+};
+out.staleCheckFailed = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+  title: root.statusTitle(),
+};
+
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Package conflict",
+  packages_changed: false,
+  snapshot_number: 42,
+  last_update_at: "2026-12-30T10:00:00Z",
+  last_check: "2026-12-30T09:00:00Z",
+  health_results: [{ name: "audio", ok: false, detail: "old failure" }],
+};
+out.earlyStopConflictWithOldHealth = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+  healthCurrent: root.healthFailureIsCurrent(),
+  errorCard: root.showErrorCard(),
+  title: root.statusTitle(),
+};
+
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Stopped",
+  packages_changed: false,
+  snapshot_number: 42,
+  health_results: [{ name: "network", ok: true, detail: "ok" }],
+};
+out.stoppedWithOldHealth = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+};
+
+// Interrupted update after an older failed health report must not show stale health/rollback
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Interrupted",
+  snapshot_number: 41,
+  last_update_at: "2026-12-29T10:00:00Z",
+  last_check: "2026-12-30T10:00:00Z",
+  recovery: { detected: true, stuck_phase: "installing", lock_present: true, pacman_running: false, stale_lock: true },
+  health_results: [{ name: "audio", ok: false, detail: "old failure from previous update" }],
+  failed_units: ["pipewire.service"],
+};
+out.interruptedWithOldHealth = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+  healthCurrent: root.healthFailureIsCurrent(),
+  hasRecovery: root.hasRecovery(),
+  title: root.statusTitle(),
+};
+
+// Failed installs where packages changed (or unknown) show rollback box regardless of label,
+// while category-only failures (exit code 0, passing health) keep rollback box hidden.
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Package conflict",
+  update_exit_code: 1,
+  packages_changed: true,
+  snapshot_number: 43,
+  last_update_at: "2026-12-31T01:05:00Z",
+  last_check: "2026-12-31T01:00:00Z",
+  health_results: [{ name: "network", ok: true, detail: "ok" }],
+};
+out.changedConflictRollback = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+};
+
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Needs attention",
+  update_exit_code: 1,
+  packages_changed: true,
+  snapshot_taken: true,
+  snapshot_status: "taken",
+  snapshot_number: 44,
+  last_update_at: "2026-12-31T01:05:00Z",
+  last_check: "2026-12-31T01:00:00Z",
+  health_results: [{ name: "network", ok: true, detail: "ok" }],
+};
+out.halfUpdatedNeedsAttention = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+};
+
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Needs attention",
+  update_exit_code: 1,
+  packages_changed: null,
+  snapshot_taken: true,
+  snapshot_status: "taken",
+  last_update_at: "2026-12-31T01:05:00Z",
+  last_check: "2026-12-31T01:00:00Z",
+  health_results: [{ name: "network", ok: true, detail: "ok" }],
+};
+out.unknownChangedNeedsAttention = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+};
+
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Needs attention",
+  update_exit_code: 1,
+  packages_changed: true,
+  snapshot_taken: true,
+  snapshot_status: "taken",
+  last_update_at: "2026-12-31T01:05:00Z",
+  last_check: "2026-12-31T01:00:00Z",
+  health_results: [],
+};
+out.halfUpdatedNoHealthChecks = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+};
+
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Needs attention",
+  update_exit_code: 0,
+  packages_changed: true,
+  snapshot_taken: true,
+  snapshot_status: "taken",
+  last_update_at: "2026-12-31T01:05:00Z",
+  last_check: "2026-12-31T01:00:00Z",
+  health_results: [{ name: "network", ok: true, detail: "ok" }],
+};
+out.categoryOnlyFailure = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+};
+
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Needs attention",
+  update_exit_code: 0,
+  packages_changed: true,
+  snapshot_taken: true,
+  snapshot_status: "taken",
+  last_update_at: "2026-12-31T01:05:00Z",
+  last_check: "2026-12-31T01:00:00Z",
+  health_results: [{ name: "audio", ok: false, detail: "no sink" }],
+};
+out.failedHealthExitZero = {
+  rollback: root.showRollbackBox(),
+  healthCard: root.showHealthCard(),
+};
+""")
+
+        self.assertEqual(
+            out["snapOmarchyOk"],
+            {"visible": True, "glyph": "✓", "label": "Omarchy will snapshot first", "tone": "ok"},
+        )
+        self.assertEqual(
+            out["snapUnavailable"],
+            {"visible": True, "glyph": "■", "label": "Snapper not configured", "tone": "danger"},
+        )
+        self.assertEqual(
+            out["snapSkipped"],
+            {"visible": True, "glyph": "◆", "label": "Snapshot off · not set up", "tone": "warning"},
+        )
+        self.assertFalse(out["snapDeadHook"]["visible"])
+        self.assertFalse(out["snapDeadOsu"]["visible"])
+        self.assertFalse(out["snapEmpty"]["visible"])
+        snap_fn = qml_function(WIDGET.read_text(encoding="utf-8"), "snapshotBadgeInfo")
+        self.assertNotIn('if (strategy === "omarchy") {', snap_fn)
+
+        self.assertEqual(out["targetNum"], "42")
+        self.assertEqual(out["targetNone"], "<N>")
+        self.assertEqual(out["targetZero"], "<N>")
+        self.assertEqual(out["targetBad"], "<N>")
+
+        self.assertEqual(out["rbTaken"], {"status": "taken", "boot_entry_missing": False})
+        self.assertEqual(out["rbBootMissing"], {"status": "taken", "boot_entry_missing": True})
+        self.assertEqual(out["rbUnknown"], {"status": "unknown", "boot_entry_missing": False})
+        self.assertEqual(out["rbNotTaken"], {"status": "not_taken", "boot_entry_missing": False})
+        self.assertEqual(out["rbEmptyStatus"], {"status": "not_taken", "boot_entry_missing": False})
+        self.assertEqual(out["rbMissingFields"], {"status": "not_taken", "boot_entry_missing": False})
+        self.assertEqual(out["rbEmptyWithStaleBootFlag"], {"status": "not_taken", "boot_entry_missing": False})
+
+        self.assertEqual(out["pfLabels"]["lock"], "Omarchy update lock")
+        self.assertEqual(out["pfLabels"]["snapshot"], "System snapshot (Snapper)")
+        self.assertEqual(out["pfLabels"]["power"], "Power")
+        self.assertEqual(out["pfLabels"]["disk"], "Disk space")
+        self.assertEqual(out["pfLabels"]["pacmanLock"], "Pacman lock")
+        self.assertEqual(out["pfLabels"]["fallbackKeyring"], "keyring")
+
+        self.assertEqual(out["conflict"]["iconState"], "error")
+        self.assertEqual(out["conflict"]["iconGlyph"], "■")
+        self.assertEqual(out["conflict"]["heroState"], "error")
+        self.assertEqual(out["conflict"]["heroGlyph"], "■")
+        self.assertEqual(out["conflict"]["title"], "Package conflict")
+        self.assertTrue(out["conflict"]["errorState"])
+        self.assertTrue(out["conflict"]["errorCard"])
+        self.assertEqual(out["conflict"]["errorTitle"], "Package conflict")
+        self.assertIn("omarchy update", out["conflict"]["heroDetail"])
+        self.assertFalse(out["conflict"]["canApprove"])
+        self.assertIn("omarchy update", out["conflict"]["approveReason"])
+        self.assertIn("Check again", out["conflict"]["approveReason"])
+
+        self.assertEqual(out["interrupted"]["iconState"], "error")
+        self.assertEqual(out["interrupted"]["iconGlyph"], "■")
+        self.assertEqual(out["interrupted"]["heroState"], "error")
+        self.assertEqual(out["interrupted"]["heroGlyph"], "■")
+        self.assertTrue(out["interrupted"]["hasRecovery"])
+        self.assertEqual(out["interrupted"]["title"], "Recovery needed")
+        self.assertFalse(out["interrupted"]["canApprove"])
+        self.assertTrue(
+            any(
+                "systemd-boot" in step
+                and "Limine" in step
+                and "omarchy snapshot restore" in step
+                and "omarchy snapshot boot <N>" in step
+                and "omarchy snapshot restore <N>" in step
+                for step in out["interrupted"]["steps"]
+            )
+        )
+
+        self.assertEqual(out["warnWithHealth"]["iconState"], "retry")
+        self.assertEqual(out["warnWithHealth"]["iconGlyph"], "◆")
+        self.assertEqual(out["warnWithHealth"]["heroState"], "retry")
+        self.assertEqual(out["warnWithHealth"]["heroGlyph"], "◆")
+        self.assertEqual(out["warnWithHealth"]["title"], "Finished with warnings")
+        self.assertTrue(out["warnWithHealth"]["hasWarnings"])
+        self.assertEqual(len(out["warnWithHealth"]["warnings"]), 2)
+        self.assertTrue(out["warnWithHealth"]["isFinishedWarn"])
+        self.assertFalse(out["warnWithHealth"]["upToDateEmpty"])
+        self.assertFalse(out["warnWithHealth"]["showRollback"])
+
+        self.assertEqual(out["warnNoHealth"]["iconState"], "retry")
+        self.assertEqual(out["warnNoHealth"]["iconGlyph"], "◆")
+        self.assertEqual(out["warnNoHealth"]["heroGlyph"], "◆")
+        self.assertEqual(out["warnNoHealth"]["title"], "Finished with warnings")
+        self.assertTrue(out["warnNoHealth"]["hasWarnings"])
+        self.assertFalse(out["warnNoHealth"]["upToDateEmpty"])
+
+        self.assertEqual(out["cleanHealth"]["iconState"], "current")
+        self.assertEqual(out["cleanHealth"]["iconGlyph"], "●")
+        self.assertEqual(out["cleanHealth"]["heroState"], "pass")
+        self.assertEqual(out["cleanHealth"]["heroGlyph"], "✓")
+        self.assertEqual(out["cleanHealth"]["title"], "Health passed")
+        self.assertFalse(out["cleanHealth"]["hasWarnings"])
+        self.assertFalse(out["cleanHealth"]["showRollback"])
+
+        self.assertFalse(out["staleCheckFailed"]["rollback"])
+        self.assertFalse(out["staleCheckFailed"]["healthCard"])
+        self.assertEqual(out["staleCheckFailed"]["title"], "Check failed")
+
+        self.assertFalse(out["earlyStopConflictWithOldHealth"]["rollback"])
+        self.assertFalse(out["earlyStopConflictWithOldHealth"]["healthCard"])
+        self.assertFalse(out["earlyStopConflictWithOldHealth"]["healthCurrent"])
+        self.assertTrue(out["earlyStopConflictWithOldHealth"]["errorCard"])
+        self.assertEqual(out["earlyStopConflictWithOldHealth"]["title"], "Package conflict")
+
+        self.assertFalse(out["stoppedWithOldHealth"]["rollback"])
+        self.assertFalse(out["stoppedWithOldHealth"]["healthCard"])
+
+        self.assertFalse(out["interruptedWithOldHealth"]["rollback"])
+        self.assertFalse(out["interruptedWithOldHealth"]["healthCard"])
+        self.assertFalse(out["interruptedWithOldHealth"]["healthCurrent"])
+        self.assertTrue(out["interruptedWithOldHealth"]["hasRecovery"])
+        self.assertEqual(out["interruptedWithOldHealth"]["title"], "Recovery needed")
+
+        self.assertTrue(out["changedConflictRollback"]["rollback"])
+        self.assertTrue(out["changedConflictRollback"]["healthCard"])
+
+        self.assertTrue(out["halfUpdatedNeedsAttention"]["rollback"])
+        self.assertTrue(out["halfUpdatedNeedsAttention"]["healthCard"])
+        self.assertTrue(out["unknownChangedNeedsAttention"]["rollback"])
+        self.assertTrue(out["unknownChangedNeedsAttention"]["healthCard"])
+        self.assertTrue(out["halfUpdatedNoHealthChecks"]["rollback"])
+        self.assertTrue(out["halfUpdatedNoHealthChecks"]["healthCard"])
+        self.assertFalse(out["categoryOnlyFailure"]["rollback"])
+        self.assertTrue(out["categoryOnlyFailure"]["healthCard"])
+        self.assertTrue(out["failedHealthExitZero"]["rollback"])
+        self.assertTrue(out["failedHealthExitZero"]["healthCard"])
+
+        # Backend public_status exposes snapshot_boot_entry_missing so QML can read it.
+        import sys
+
+        sys.path.insert(0, str(ROOT / "lib"))
+        from osu.state import default_state, public_status
+
+        pub = public_status({**default_state(), "snapshot_boot_entry_missing": True})
+        self.assertTrue(pub["snapshot_boot_entry_missing"])
+
+    def test_help_and_bar_icon_docs_match_omarchy_v11_pipeline(self) -> None:
+        qml = WIDGET.read_text(encoding="utf-8")
+        doc = (ROOT / "docs" / "bar-icon.md").read_text(encoding="utf-8")
+
+        for required in (
+            "omarchy update -y",
+            "omarchy-update-firmware",
+            "Omarchy will snapshot first",
+            "Omarchy update lock",
+            "System snapshot (Snapper)",
+            "Finished with warnings",
+            "Package conflict",
+            "updateWarningsBlock",
+            "Limine",
+            "systemd-boot",
+            "omarchy snapshot boot",
+            "omarchy snapshot restore",
+        ):
+            self.assertIn(required, qml, required)
+
+        for removed in (
+            "pacman-hook",
+            "snap-pac",
+            "osu-managed",
+            "omarchy update firmware",
+            'if (key === "keyring") return "Keyring"',
+            "keyring readiness",
+            "Distinct shapes switches Waybar text",
+        ):
+            self.assertNotIn(removed, qml, removed)
+
+        for required in (
+            "omarchy update -y",
+            "omarchy-update-firmware",
+            "Omarchy will snapshot first",
+            "Omarchy update lock",
+            "Finished with warnings",
+            "Package conflict",
+            "Limine",
+            "systemd-boot",
+            "omarchy snapshot boot <N>",
+            "omarchy snapshot restore <N>",
+        ):
+            self.assertIn(required, doc, required)
+
+        for removed in (
+            "snap-pac",
+            "pacman-hook",
+            "omarchy update firmware",
+            "## Waybar",
+            "waybar/module.jsonc",
+            "omarchy-safe-update status --waybar",
+            "keyring readiness",
+        ):
+            self.assertNotIn(removed, doc, removed)
+
+        # No v1.2 packaging changes introduced.
+        self.assertFalse((ROOT / "manifest.json").exists())
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from helpers import TempHome
-from osu import flow, news, recovery, snapshot, timer
+from osu import flow, news, recovery, timer
 from osu.config import load
 from osu.flow import approve, check_now
 from osu.runner import Result, run
@@ -266,14 +266,18 @@ class SnapshotRollbackClaimTests(unittest.TestCase):
         with TempHome() as env:
             updatable(env)
             check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
-            plan = {"strategy": "osu-managed", "ok": True, "detail": "This app takes a snapshot."}
-            with mock.patch("osu.snapshot.detect_strategy", return_value=plan), mock.patch(
-                "osu.snapshot.create_snapshot", return_value=(True, "Took snapshot 7.")
-            ):
+            plan = {"strategy": "omarchy", "configured": True, "detail": "Omarchy will snapshot first."}
+            seen = [{"boot-entries": 4}, {"boot-entries": 5}]
+            with mock.patch("osu.snapshot.snapshot_plan", return_value=plan), mock.patch(
+                "osu.snapshot.newest_snapshots", side_effect=seen
+            ), mock.patch("osu.snapshot.boot_backend", return_value="limine"):
                 state, out = self._failing_health(env, quiet_cfg(require_snapshot=True))
             self.assertTrue(state["snapshot_taken"])
+            self.assertEqual(state["snapshot_number"], 5)
             self.assertIn("Limine boot menu", state["detail"])
             self.assertIn("Limine boot menu", out)
+            self.assertIn("omarchy snapshot boot 5", out)
+            self.assertIn("omarchy snapshot restore 5", out)
 
     def test_no_snapshot_says_so(self) -> None:
         with TempHome() as env:
@@ -281,9 +285,23 @@ class SnapshotRollbackClaimTests(unittest.TestCase):
             check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
             state, out = self._failing_health(env, quiet_cfg(require_snapshot=False))
             self.assertFalse(state["snapshot_taken"])
+            self.assertEqual(state["snapshot_status"], "not_taken")
             self.assertIn("No pre-update snapshot was taken", state["detail"])
-            self.assertNotIn("Rollback is available", state["detail"])
+            self.assertNotIn("Rollback:", state["detail"])
             self.assertNotIn("Limine", out)
+
+    def test_unconfirmed_snapshot_is_not_claimed_but_points_to_both_menus(self) -> None:
+        with TempHome() as env:
+            updatable(env)
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+            plan = {"strategy": "omarchy", "configured": True, "detail": "Omarchy will snapshot first."}
+            with mock.patch("osu.snapshot.snapshot_plan", return_value=plan):
+                state, out = self._failing_health(env, quiet_cfg(require_snapshot=True))
+            self.assertFalse(state["snapshot_taken"])
+            self.assertEqual(state["snapshot_status"], "unknown")
+            self.assertIn("could not be confirmed", state["detail"])
+            self.assertIn("Limine", out)
+            self.assertIn("omarchy snapshot boot <N>", out)
 
 
 class ExecutableAllowlistTests(unittest.TestCase):
@@ -316,56 +334,6 @@ class ExecutableAllowlistTests(unittest.TestCase):
             self.assertNotEqual(timer.executable(), "|/bin/sh")
 
 
-class HookDirsFailClosedTests(unittest.TestCase):
-    SNAP_PAC = (
-        "[Trigger]\nOperation = Upgrade\nOperation = Install\nOperation = Remove\nType = Package\nTarget = *\n\n"
-        "[Action]\nWhen = PreTransaction\nExec = /usr/share/libalpm/scripts/snap-pac pre\nAbortOnFail\n"
-    )
-
-    def _hook(self, env: TempHome) -> None:
-        folder = env.root / "usr-alpm-hooks"
-        folder.mkdir(exist_ok=True)
-        (folder / "05-snap-pac-pre.hook").write_text(self.SNAP_PAC, encoding="utf-8")
-
-    def test_repeated_hookdir_keeps_its_last_position(self) -> None:
-        with TempHome() as env:
-            a, b = env.root / "a", env.root / "b"
-            (env.root / "pacman.conf").write_text(
-                f"[options]\nHookDir = {a}\nHookDir = {b}\nHookDir = {a}\n", encoding="utf-8"
-            )
-            self.assertEqual(snapshot.hook_dirs(), (env.root / "usr-alpm-hooks", b, a))
-
-    def test_include_in_options_fails_closed(self) -> None:
-        with TempHome() as env:
-            self._hook(env)
-            self.assertIn("05-snap-pac-pre.hook", snapshot.effective_hooks())
-            (env.root / "pacman.conf").write_text(
-                "[options]\nInclude = /etc/pacman.d/extra.conf\n", encoding="utf-8"
-            )
-            with self.assertRaises(snapshot.HookDirsUnknown):
-                snapshot.hook_dirs()
-            self.assertEqual(snapshot.effective_hooks(), {})
-            self.assertFalse(snapshot.pacman_hook_takes_snapshot())
-
-    def test_unlistable_folder_fails_closed_and_missing_one_is_skipped(self) -> None:
-        with TempHome() as env:
-            self._hook(env)
-            missing = env.root / "missing"
-            self.assertIn(
-                "05-snap-pac-pre.hook",
-                snapshot.effective_hooks((env.root / "usr-alpm-hooks", missing)),
-            )
-            real_iterdir = Path.iterdir
-
-            def iterdir(path):
-                if path == env.root / "alpm-hooks":
-                    raise PermissionError("denied")
-                return real_iterdir(path)
-
-            with mock.patch.object(Path, "iterdir", iterdir):
-                self.assertEqual(snapshot.effective_hooks(), {})
-
-
 class RecoveryWordingTests(unittest.TestCase):
     def test_pacman_running_or_unknown_is_not_stated_as_certain(self) -> None:
         with TempHome() as env:
@@ -374,6 +342,211 @@ class RecoveryWordingTests(unittest.TestCase):
             self.assertTrue(found["pacman_running"])
             self.assertIn("pacman is running or could not be verified", found["summary"])
             self.assertNotIn("right now", found["summary"])
+
+
+
+
+class LateNewsRecheckTests(unittest.TestCase):
+    """Bugbot: a post published after the approval prompt opened must still stop the update."""
+
+    BLOCKING = "requires manual intervention"
+
+    def test_a_post_published_during_the_prompt_stops_after_yes(self) -> None:
+        with TempHome() as env:
+            log = updatable(env)
+            env.news_fetcher = lambda _url: feed()
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+
+            def confirm(_text: str) -> bool:
+                env.news_fetcher = lambda _url: feed(item("late", recent(0.1), self.BLOCKING))
+                return True
+
+            state, out = silent(approve, quiet_cfg(), runner=PACMAN_IDLE, confirmer=confirm)
+            self.assertFalse(log.exists())
+            self.assertFalse(state["approved_at"])
+            self.assertTrue(state["arch_news_blocking"])
+            self.assertNotEqual(state["phase"], "installing")
+            self.assertIn("manual intervention", out)
+            self.assertIn("ack-news", out)
+            saved = load_state()
+            self.assertFalse(saved["approved_at"])
+            self.assertTrue(saved["arch_news_blocking"])
+
+    def test_an_offline_refresh_after_yes_does_not_block_without_a_known_post(self) -> None:
+        with TempHome() as env:
+            log = updatable(env)
+            env.news_fetcher = lambda _url: feed()
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+
+            def confirm(_text: str) -> bool:
+                env.news_fetcher = offline
+                return True
+
+            state, _out = silent(approve, quiet_cfg(), runner=PACMAN_IDLE, confirmer=confirm)
+            self.assertTrue(log.exists())
+            self.assertEqual(state["last_result"], "ok")
+
+    def _assert_stopped_before_install(self, env: TempHome, log: Path, state, out: str) -> None:
+        self.assertFalse(log.exists())
+        self.assertIn(state["phase"], {"ready", "idle"})
+        self.assertFalse(state["approved_at"])
+        self.assertTrue(state["arch_news_blocking"])
+        self.assertIn("Nothing was installed", state["detail"])
+        self.assertIn("ack-news", out)
+        saved = load_state()
+        self.assertIn(saved["phase"], {"ready", "idle"})
+        self.assertFalse(saved["approved_at"])
+
+    def test_a_post_published_during_the_backup_stops_before_omarchy_update(self) -> None:
+        with TempHome() as env:
+            log = updatable(env)
+            env.news_fetcher = lambda _url: feed()
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+            real_backup = flow.backup.create_backup
+
+            def backup_then_post():
+                result = real_backup()
+                env.news_fetcher = lambda _url: feed(item("late", recent(0.1), self.BLOCKING))
+                return result
+
+            with mock.patch("osu.backup.create_backup", side_effect=backup_then_post):
+                state, out = silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
+            self._assert_stopped_before_install(env, log, state, out)
+
+    def test_an_existing_block_in_state_stops_install_even_offline(self) -> None:
+        with TempHome() as env:
+            log = updatable(env)
+            env.news_fetcher = lambda _url: feed()
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+            state = load_state()
+            state["arch_news_items"] = [
+                {"id": "grub", "title": "grub", "link": "https://archlinux.org/news/grub/", "blocking": True}
+            ]
+            state["arch_news_blocking"] = True
+            state["approved_at"] = iso()
+            save_state(state)
+            env.news_fetcher = offline
+            with flow.exclusive_lock():
+                result, out = silent(flow._install, quiet_cfg(), load_state(), dry_run=False, runner=PACMAN_IDLE)
+            self._assert_stopped_before_install(env, log, result, out)
+            self.assertTrue(result["arch_news_offline"])
+            self.assertIn("grub", out)
+
+
+    def test_a_cancel_during_the_last_news_fetch_stops_before_omarchy_update(self) -> None:
+        with TempHome() as env:
+            log = updatable(env)
+            env.news_fetcher = lambda _url: feed()
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+            real_refresh = flow._refresh_news
+            calls = {"n": 0}
+
+            def refresh_then_cancel(state):
+                real_refresh(state)
+                calls["n"] += 1
+                # The third refresh is _install()'s, after the backup.
+                if calls["n"] == 3:
+                    flow.cancel_flag().parent.mkdir(parents=True, exist_ok=True)
+                    flow.cancel_flag().write_text("1", encoding="utf-8")
+
+            with mock.patch("osu.flow._refresh_news", side_effect=refresh_then_cancel):
+                state, _out = silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
+            self.assertEqual(calls["n"], 3)
+            self.assertFalse(log.exists())
+            self.assertEqual(state["detail"], "Cancelled. Nothing was installed.")
+            self.assertNotIn("install_start", [entry.get("event") for entry in _history(env)])
+
+
+def _history(env: TempHome) -> list[dict]:
+    import json
+
+    from osu.state import history_file
+
+    path = history_file()
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+
+class GeminiReviewTests(unittest.TestCase):
+    """Regressions for the Gemini security review of b7305fc..0b076d8."""
+
+    def test_a_known_block_survives_the_post_aging_out_while_still_listed(self) -> None:
+        previous = {"arch_news_items": [{"id": "grub", "title": "grub", "blocking": True}]}
+        result = {
+            "arch_news_items": [{"id": "grub", "title": "grub", "blocking": False, "recent": False}],
+            "arch_news_blocking": False,
+            "arch_news_offline": False,
+        }
+        merged = news.carry_forward(result, previous, set())
+        self.assertTrue(merged["arch_news_blocking"])
+        self.assertEqual([item["id"] for item in merged["arch_news_items"]], ["grub"])
+        self.assertFalse(news.carry_forward(result, previous, {"grub"})["arch_news_blocking"])
+
+    def test_an_aged_block_still_stops_approval_end_to_end(self) -> None:
+        with TempHome() as env:
+            log = updatable(env)
+            env.news_fetcher = lambda _url: feed(item("grub", recent(24 * 29), "requires manual intervention"))
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+            self.assertTrue(load_state()["arch_news_blocking"])
+            with mock.patch("osu.news.LOOKBACK_DAYS", 28):
+                state, _out = silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
+            self.assertFalse(log.exists())
+            self.assertTrue(state["arch_news_blocking"])
+
+    def test_an_out_of_range_pub_date_fails_closed(self) -> None:
+        self.assertEqual(news._published("Fri, 31 Dec 9999 23:59:59 -2359"), "")
+        raw = feed(
+            "<item><title>odd</title><link>https://archlinux.org/news/odd/</link><guid>odd</guid>"
+            "<pubDate>Fri, 31 Dec 9999 23:59:59 -2359</pubDate>"
+            "<description>requires manual intervention</description></item>"
+        )
+        result = news.gate(last_update=recent(1), acknowledged=set(), fetcher=lambda _url: raw)
+        self.assertTrue(result["arch_news_blocking"])
+
+    def test_snap_pac_skip_is_scrubbed(self) -> None:
+        from osu.runner import scrubbed_env
+
+        with mock.patch.dict(os.environ, {"SNAP_PAC_SKIP": "y"}):
+            self.assertNotIn("SNAP_PAC_SKIP", scrubbed_env())
+
+    def test_a_lingering_cancel_flag_stops_a_waiting_approval(self) -> None:
+        with TempHome() as env:
+            updatable(env)
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+            state = load_state()
+            state.update(phase="waiting", approved_at=iso(), retry_needed=True)
+            save_state(state)
+            flow.cancel_flag().parent.mkdir(parents=True, exist_ok=True)
+            flow.cancel_flag().write_text("1\n", encoding="utf-8")
+            with flow.exclusive_lock():
+                result = flow._continue_waiting(quiet_cfg(), load_state(), dry_run=True, runner=PACMAN_IDLE, interactive=False)
+            self.assertEqual(result["phase"], "ready")
+            self.assertFalse(result["approved_at"])
+            self.assertFalse(flow.cancel_flag().exists())
+
+    def test_a_news_block_at_approval_drops_an_earlier_approval(self) -> None:
+        with TempHome() as env:
+            updatable(env)
+            env.news_fetcher = lambda _url: feed()
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+            state = load_state()
+            state.update(phase="waiting", approved_at=iso(), retry_needed=True)
+            save_state(state)
+            env.news_fetcher = lambda _url: feed(item("late", recent(0.1), "requires manual intervention"))
+            state, _out = silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
+            self.assertFalse(state["approved_at"])
+            self.assertFalse(load_state()["approved_at"])
+
+    def test_a_failed_update_clears_the_approval(self) -> None:
+        with TempHome() as env:
+            updatable(env)
+            env.omarchy_update = script(env.root / "omarchy-update", "exit 3\n")
+            check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
+            state, _out = silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
+            self.assertEqual(state["phase"], "failed")
+            self.assertFalse(state["approved_at"])
 
 
 if __name__ == "__main__":

@@ -21,8 +21,6 @@ If the icon is still missing, log out and back in, or restart the shell. Confirm
 
 `~/.config/omarchy/plugins/io.github.il00k.safe-update`
 
-If you use Waybar, add the snippet from the installed `waybar/module.jsonc` file.
-
 ## Status says "Not checked yet"
 
 Run:
@@ -70,9 +68,42 @@ omarchy-safe-update helper install
 
 Background downloads use `sudo -n`. If sudo would ask for a password, the download fails cleanly and the update can still be installed later.
 
-## Install stopped: snapshot support is missing
+## Install stopped: Snapper isn't configured
 
-Omarchy needs Snapper snapshots for a safe rollback. Fix snapshot support, or set `backup.require_snapshot = false` only if you accept installing without that check.
+Omarchy's update takes a Snapper snapshot first, but only when Snapper and its `root` config are set up. The message names what is missing. To set it up:
+
+```bash
+sudo pacman -S snapper    # only if snapper is missing
+sudo bash -euo pipefail "${OMARCHY_PATH:-/usr/share/omarchy}/install/config/snapper.sh"
+```
+
+Or set `backup.require_snapshot = false` only if you accept installing without a rollback point.
+
+## Update failed: a package conflict
+
+pacman found two packages that conflict and needs you to choose which one to keep. Omarchy's update ran with `-y`, so it could not ask. Nothing was installed. Run `omarchy update` in a terminal yourself and answer pacman's question, then run `omarchy-safe-update check`.
+
+## Update failed: an Omarchy update is already running
+
+Pre-flight found Omarchy's update lock held, or `omarchy update` said another update is running. Wait for it to finish, then check again.
+
+## Finished with warnings
+
+`omarchy update` exited 0, but its log for this run shows that some mise tools or AUR packages could not be updated, that it continued without a snapshot, that this app could not confirm a snapshot although Snapper is set up, or that the initramfs may not have been generated (check the log before you reboot). The status detail names each one with its retry command, such as `omarchy update mise` or `omarchy update aur pkgs`.
+
+## Needs attention after `omarchy update` exited with an error
+
+Packages had already changed, so this app ran the health checks and shows the reason and rollback steps. If Omarchy says the boot files did not pass verification, do not reboot until `omarchy update` completes. See [Rollback and recovery](rollback.md).
+
+## The status window does not float
+
+The installer writes `~/.config/hypr/omarchy-safe-update.lua` but does not edit `hyprland.lua`, because `omarchy-refresh-hyprland` overwrites that file. Add this line to `~/.config/hypr/hyprland.lua`:
+
+```lua
+require("hypr.omarchy-safe-update")
+```
+
+Add it again after running `omarchy-refresh-hyprland`.
 
 ## Health checks failed
 
@@ -119,7 +150,13 @@ No. Approval happens on this computer.
 No. Approve each computer yourself.
 
 **Does it update firmware?**  
-It can tell you firmware is waiting. Installing firmware stays a separate Omarchy step: `omarchy update firmware`.
+It can tell you firmware is waiting. Installing firmware stays a separate Omarchy step: `omarchy-update-firmware`.
+
+**Does `cleanup = false` stop orphan removal?**  
+No. `omarchy update` always runs `omarchy-update-orphan-pkgs -y`. The `cleanup` setting only controls whether the orphan list shows in status.
+
+**Will Omarchy ask me to approve again, or to reboot?**  
+No. This app runs `omarchy update -y` after your approval, so Omarchy skips its own start prompt and prints a "reboot later" note instead of a reboot prompt. Status tells you when a restart is needed.
 
 **Does it send data anywhere?**  
 No telemetry. Checks may contact the same package sources Omarchy already uses, and may read Arch news headlines.

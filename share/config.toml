@@ -21,6 +21,8 @@ mise = true
 flatpak = true
 snap = true
 extra_apps = false
+# cleanup only shows the orphan package list in status. It never turns orphan
+# removal on or off: omarchy update always runs omarchy-update-orphan-pkgs -y.
 cleanup = false
 self = false
 
@@ -41,6 +43,9 @@ end = "08:00"
 
 [backup]
 keep = 5
+# This app never takes a snapshot itself: omarchy update runs
+# omarchy-snapshot create first. With require_snapshot = true the install
+# stops before it starts when Snapper or its root config is missing.
 require_snapshot = true
 
 [health]

@@ -150,7 +150,7 @@ class FlowTests(unittest.TestCase):
             real_which = snapshot.which
             with mock.patch(
                 "osu.snapshot.which",
-                side_effect=lambda name: None if name == "snapper" else real_which(name),
+                side_effect=lambda name: None if name == snapshot.SNAPPER else real_which(name),
             ):
                 state = approve(cfg, assume_yes=True, dry_run=True)
             self.assertEqual(state["label"], "Stopped")
@@ -244,7 +244,8 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(state["pending_count"], 0)
             self.assertEqual(state["phase"], "idle")
             self.assertIn("firmware", state["detail"].lower())
-            self.assertIn("omarchy update firmware", state["detail"])
+            self.assertIn("omarchy-update-firmware", state["detail"])
+            self.assertNotIn("omarchy update firmware", state["detail"])
 
     def test_stale_cancel_flag_does_not_block_later_install(self) -> None:
         with TempHome() as env:

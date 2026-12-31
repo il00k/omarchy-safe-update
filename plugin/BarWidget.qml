@@ -132,8 +132,13 @@ BarWidget {
     if (root.hasBlockingNews() || root.preflightHasBlocking())
       return "Action needed"
     var data = root.statusData || {}
-    if (root.showHealthHeadline())
-      return root.hasFailedHealth() ? "Post-update health failed" : "Health passed"
+    if (root.showHealthHeadline()) {
+      if (root.hasFailedHealth())
+        return "Post-update health failed"
+      if (root.isFinishedWithWarnings())
+        return "Finished with warnings"
+      return "Health passed"
+    }
     var state = root.iconState()
     if (state === "error" && (data.label === "Check failed" || data.label === "Status unavailable"))
       return data.label
@@ -152,12 +157,18 @@ BarWidget {
         return "Check failed"
       if (data.label === "Needs attention")
         return "Needs attention"
+      if (data.label === "Package conflict")
+        return "Package conflict"
+      if (data.label === "Interrupted")
+        return "Update interrupted"
       if (data.label === "Stopped")
         return "Update stopped"
       return "Error"
     }
     if (data.phase === "paused")
       return "Paused"
+    if (root.isFinishedWithWarnings())
+      return "Finished with warnings"
     if (state === "retry")
       return "Retry pending"
     if (state === "updates") {
@@ -423,6 +434,8 @@ BarWidget {
   function heroState() {
     if (root.hasRecovery() || root.hasBlockingNews() || root.preflightHasBlocking() || root.healthFailureIsCurrent())
       return "error"
+    if (root.isFinishedWithWarnings())
+      return "retry"
     if (root.showHealthHeadline())
       return "pass"
     return root.iconState()
@@ -560,15 +573,15 @@ BarWidget {
       },
       {
         title: "Bar icon shapes and colors",
-        body: "The bar shows a shape, not a sentence. Hover the icon to read the state in words.\n\n● means up to date, paused, checking, notices only, or not checked yet.\n▲ means updates are available, including plugin or theme notices.\n◆ means a check or install is waiting and will be tried again.\n■ means a check failed, an install failed, or health checks need attention.\n\nBy default the icon uses the same foreground color as the other bar icons. Turn on Colorblind-safe accents in Settings if you also want blue for updates, orange for retry or error, and gray for up to date. The shapes stay the same either way."
+        body: "The bar shows a shape, not a sentence. Hover the icon to read the state in words.\n\n● means up to date, paused, checking, notices only, or not checked yet.\n▲ means updates are available, including plugin or theme notices.\n◆ means a check or install is waiting to retry, or the last update finished with warnings.\n■ means a check failed, a package conflict or interrupted update needs attention, an install failed, or health checks failed.\n\nBy default the icon uses the same foreground color as the other bar icons. Turn on Colorblind-safe accents in Settings if you also want blue for updates, orange for retry or warning, vermillion for error, and gray for up to date. The shapes stay the same either way."
       },
       {
         title: "When you approve an update",
-        body: "Choose Update / Approve, then choose the Confirm button. A terminal opens and runs the approval, which calls omarchy update. Type your password there if Omarchy asks. This app never stores your password.\n\nBefore the install, Safe Update backs up your config and checks that an Omarchy snapshot is available. After Omarchy finishes, it can update Flatpak and Snap, and plugins or themes if you turned those categories on. Then health checks run.\n\nFirmware is never installed by this app. If firmware is waiting, run omarchy update firmware yourself. You can cancel only before installation starts."
+        body: "Choose Update / Approve, then choose the Confirm button. A terminal opens and runs the approval, which calls omarchy update -y. Your confirmation here is the only approval; Omarchy does not ask again. Type your password there if Omarchy's sudo prompt asks. This app never stores your password.\n\nBefore the install, Safe Update backs up ~/.config and checks that Snapper and omarchy-snapshot are set up so Omarchy's own update can take its pre-update snapshot first. After Omarchy finishes, Safe Update checks whether a new snapshot was taken, updates Flatpak and Snap (plus plugins or themes if you turned those categories on), and runs health checks.\n\nFirmware is never installed by this app. If firmware is waiting, run omarchy-update-firmware yourself. You can cancel only before installation starts."
       },
       {
         title: "Safety gates and recovery",
-        body: "Before downloading or installing, Safe Update runs safety checks:\n\nArch news gate: checks the Arch Linux news feed for recent posts requiring manual intervention. Blocking posts stop approval until you read them and choose Acknowledge news (or run omarchy-safe-update ack-news). If the feed cannot be reached, a warning banner is shown.\n\nPre-flight checks: checks AC/battery level, free disk space, pacman lock state, and keyring readiness.\n\nRisk flags and reboot badge: highlights kernel, GPU driver, init system, microcode, bootloader, and package-manager updates, and shows a Reboot required badge when a restart will be needed.\n\nSnapshots and post-update health: takes a verified Snapper snapshot (unless an active snap-pac PreTransaction hook already handles it), backs up ~/.config, and checks network, display, shell, audio, failed systemd units, and configured service, port, or URL checks after updating. If health checks fail, follow the rollback pointer or run omarchy-safe-update rollback.\n\nInterrupted-update recovery: if an update stopped mid-way or left a pacman lock behind, Safe Update reports whether the lock is live or stale and guides recovery with omarchy-safe-update recover. It never deletes /var/lib/pacman/db.lck automatically."
+        body: "Before downloading or installing, Safe Update runs safety checks:\n\nArch news gate: checks the Arch Linux news feed for recent posts requiring manual intervention. Blocking posts stop approval until you read them and choose Acknowledge news (or run omarchy-safe-update ack-news). If the feed cannot be reached, a warning banner is shown.\n\nPre-flight checks: checks AC/battery level, free disk space (including Omarchy's free-space gate), whether another Omarchy update lock is held, pacman lock state, and whether Snapper and omarchy-snapshot are configured.\n\nRisk flags and reboot badge: highlights kernel, GPU driver, init system, microcode, bootloader, and package-manager updates, and shows a Reboot required badge when a restart will be needed.\n\nSnapshots and post-update health: Safe Update never takes its own snapshot; omarchy update takes the pre-update Snapper snapshot first, and Safe Update verifies it afterwards, backs up ~/.config, and checks network, display, shell, audio, failed systemd units, and configured service, port, or URL checks. If an update finishes with mise/AUR warnings or an unconfirmed snapshot, it shows Finished with warnings. If health checks fail, roll back via the Limine boot menu (then omarchy snapshot restore) or on systemd-boot via omarchy snapshot boot <N> and omarchy snapshot restore <N>, or run omarchy-safe-update rollback.\n\nInterrupted-update recovery: if an update stopped mid-way or left a pacman lock behind, Safe Update reports whether the lock is live or stale and guides recovery with omarchy-safe-update recover. It never deletes /var/lib/pacman/db.lck automatically."
       },
       {
         title: "OmaKeel security check",
@@ -576,7 +589,7 @@ BarWidget {
       },
       {
         title: "Accessibility",
-        body: "Every accessibility option starts off on a fresh install, so the default look follows your Omarchy theme. Status always shows both a shape and text labels, so it never relies on color alone.\n\nSettings can turn on colorblind-safe accents, high contrast, reduced motion, larger text, and distinct shapes. Larger text makes the window text bigger. High contrast uses stronger text color, stronger borders, and a bolder bar icon. Reduced motion stops checking pulses and animations. Distinct shapes switches Waybar text to larger, bolder shapes.\n\nThe config file can also keep plain notification sentences. The bar icon itself stays a shape."
+        body: "Every accessibility option starts off on a fresh install, so the default look follows your Omarchy theme. Status always shows both a shape and text labels, so it never relies on color alone.\n\nSettings can turn on colorblind-safe accents, high contrast, reduced motion, larger text, and distinct shapes. Larger text makes the window text bigger. High contrast uses stronger text color, stronger borders, and a bolder bar icon. Reduced motion stops checking pulses and animations. Distinct shapes uses larger, bolder shapes in plain status text.\n\nThe config file can also keep plain notification sentences. The bar icon itself stays a shape."
       },
       {
         title: "Config and logs",
@@ -846,7 +859,7 @@ BarWidget {
     return [
       { glyph: "●", label: "Up to date", tint: cb ? root.colorblindGray : root.foregroundColor() },
       { glyph: "▲", label: "Updates", tint: cb ? root.colorblindBlue : Commons.Color.accent },
-      { glyph: "◆", label: "Retry", tint: cb ? root.colorblindOrange : Commons.Color.warning },
+      { glyph: "◆", label: "Retry / Warning", tint: cb ? root.colorblindOrange : Commons.Color.warning },
       { glyph: "■", label: "Error", tint: cb ? root.colorblindVermillion : Commons.Color.urgent }
     ]
   }
@@ -861,11 +874,11 @@ BarWidget {
     var data = root.statusData || {}
     var phase = data.phase || "idle"
     var label = data.label || ""
-    if (phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Needs attention" || label === "Status unavailable" || label === "Interrupted" || (data.recovery && data.recovery.detected))
+    if (phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Needs attention" || label === "Status unavailable" || label === "Package conflict" || label === "Interrupted" || (data.recovery && data.recovery.detected))
       return "error"
     if (phase === "paused" || phase === "checking" || phase === "cancelled")
       return "current"
-    if (data.retry_needed || phase === "waiting")
+    if (data.retry_needed || phase === "waiting" || label === "Finished with warnings")
       return "retry"
     var categories = data.categories || {}
     var notices = (categories.plugins || []).length + (categories.themes || []).length
@@ -984,6 +997,8 @@ BarWidget {
       return "Status is unavailable. Choose Check to retry."
     if (data.label === "Check failed")
       return "The last check failed. Run Check again."
+    if (data.label === "Package conflict")
+      return "Package conflict needs an interactive terminal. Run omarchy update, then run Check again."
     if (root.hasBlockingNews())
       return "Read and acknowledge the Arch news first."
     if (root.preflightHasBlocking())
@@ -1028,10 +1043,26 @@ BarWidget {
     return isNaN(checked) || updated >= checked
   }
 
+  // A failure that happened without running fresh post-update health checks
+  // (failed check, refused lock, missing backup, early-stop conflict, or an
+  // interrupted update) must not surface a previous update's health report or
+  // rollback snapshot.
+  function isUnrelatedFailure() {
+    var data = root.statusData || {}
+    var label = data.label || ""
+    if (root.hasRecovery() || label === "Interrupted")
+      return true
+    if (label === "Check failed" || label === "Status unavailable" || label === "Stopped" || label === "Failed")
+      return true
+    if (data.packages_changed === false)
+      return true
+    return false
+  }
+
   // A health failure blocks approval until a new check has run: while the
   // update that failed is still the latest thing that happened.
   function healthFailureIsCurrent() {
-    if (!root.hasFailedHealth())
+    if (!root.hasFailedHealth() || root.isUnrelatedFailure())
       return false
     var data = root.statusData || {}
     return data.phase === "failed" || root.healthIsLatest()
@@ -1342,23 +1373,53 @@ BarWidget {
     var key = String(name || "")
     if (key === "power") return "Power"
     if (key === "disk") return "Disk space"
+    if (key === "omarchy_update_lock") return "Omarchy update lock"
     if (key === "pacman_lock") return "Pacman lock"
-    if (key === "keyring") return "Keyring"
+    if (key === "snapshot") return "System snapshot (Snapper)"
     return key ? key.replace(/_/g, " ") : "Check"
   }
 
   function snapshotBadgeInfo() {
     var data = root.statusData || {}
     var strategy = data.snapshot_strategy ? String(data.snapshot_strategy) : ""
-    if (strategy === "pacman-hook")
-      return { visible: true, glyph: "✓", label: "Snapshot ready · snap-pac", tone: "ok" }
-    if (strategy === "osu-managed")
-      return { visible: true, glyph: "✓", label: "Snapshot ready", tone: "ok" }
+    if (strategy === "omarchy")
+      return { visible: true, glyph: "✓", label: "Omarchy will snapshot first", tone: "ok" }
     if (strategy === "unavailable")
-      return { visible: true, glyph: "■", label: "Snapshot: unavailable", tone: "danger" }
-    if (strategy === "skipped")
-      return { visible: true, glyph: "◆", label: "Snapshot: off", tone: "warning" }
+      return { visible: true, glyph: "■", label: "Snapper not configured", tone: "danger" }
+    if (strategy === "skipped") {
+      return {
+        visible: true,
+        glyph: "◆",
+        label: data.snapshot_configured === false ? "Snapshot off · not set up" : "Snapshot skipped",
+        tone: "warning"
+      }
+    }
     return { visible: false, glyph: "", label: "", tone: "info" }
+  }
+
+  function snapshotTarget() {
+    var data = root.statusData || {}
+    var num = data.snapshot_number
+    if (num !== null && num !== undefined && /^\d+$/.test(String(num)) && parseInt(String(num), 10) > 0)
+      return String(num)
+    return "<N>"
+  }
+
+  // Matches _print_rollback(): only an explicit taken snapshot counts as
+  // available, "unknown" asks the user to check, and empty/falsy or
+  // "not_taken" means no pre-update snapshot was taken.
+  function rollbackSnapshotInfo() {
+    var data = root.statusData || {}
+    var raw = data.snapshot_status ? String(data.snapshot_status) : ""
+    if (Boolean(data.snapshot_taken) || raw === "taken") {
+      return {
+        status: "taken",
+        boot_entry_missing: Boolean(data.snapshot_boot_entry_missing)
+      }
+    }
+    if (raw === "unknown")
+      return { status: "unknown", boot_entry_missing: false }
+    return { status: "not_taken", boot_entry_missing: false }
   }
 
   // --- Pending updates, risk flags & reboot badge ---
@@ -1563,6 +1624,31 @@ BarWidget {
     return root.healthResults().length > 0 || root.failedUnitsList().length > 0
   }
 
+  function updateWarningsList() {
+    var data = root.statusData || {}
+    var raw = data.update_warnings
+    if (!raw || !raw.length)
+      return []
+    var out = []
+    for (var i = 0; i < raw.length; i++) {
+      var text = String(raw[i] || "").trim()
+      if (text)
+        out.push(text)
+    }
+    return out
+  }
+
+  function hasUpdateWarnings() {
+    var data = root.statusData || {}
+    return data.label === "Finished with warnings" || root.updateWarningsList().length > 0
+  }
+
+  function isFinishedWithWarnings() {
+    var data = root.statusData || {}
+    var phase = data.phase || "idle"
+    return data.label === "Finished with warnings" && (phase === "idle" || phase === "done")
+  }
+
   function hasFailedHealth() {
     if (!root.hasHealthReport())
       return false
@@ -1571,6 +1657,29 @@ BarWidget {
 
   function healthPassed() {
     return root.hasHealthReport() && !root.hasFailedHealth()
+  }
+
+  function showHealthCard() {
+    if (root.hasUpdateWarnings() || root.showRollbackBox())
+      return true
+    if (!root.hasHealthReport() || root.isUnrelatedFailure())
+      return false
+    if (root.healthFailureIsCurrent())
+      return true
+    return root.healthIsLatest()
+  }
+
+  function showRollbackBox() {
+    if (root.isUnrelatedFailure())
+      return false
+    var data = root.statusData || {}
+    if (root.failedHealthResults().length > 0 && (data.phase === "failed" || root.healthIsLatest()))
+      return true
+    return data.phase === "failed"
+      && typeof data.update_exit_code === "number"
+      && data.update_exit_code !== 0
+      && data.packages_changed !== false
+      && root.healthIsLatest()
   }
 
   function healthCheckLabel(name) {
@@ -1610,6 +1719,7 @@ BarWidget {
     return [
       "Wait for any active pacman process to finish before touching /var/lib/pacman/db.lck",
       "Finish the full upgrade with omarchy update, then verify packages with pacman -Dk",
+      "If the system misbehaves, roll back to Omarchy's pre-update snapshot: pick it from the Limine boot menu, then run omarchy snapshot restore; on systemd-boot run omarchy snapshot boot <N>, then omarchy snapshot restore <N>. Full steps: omarchy-safe-update rollback",
       "Reset updater state with: omarchy-safe-update recover"
     ]
   }
@@ -1646,19 +1756,22 @@ BarWidget {
     var data = root.statusData || {}
     var phase = data.phase || ""
     var label = data.label || ""
-    return phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Status unavailable"
+    return phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Status unavailable" || label === "Package conflict" || label === "Interrupted"
   }
 
   function showErrorCard() {
-    return root.hasErrorState() && !root.hasRecovery() && !root.hasFailedHealth()
+    return root.hasErrorState() && !root.hasRecovery() && !root.healthFailureIsCurrent()
   }
 
   // The hero keeps one short line; the error card below carries the full
   // message with Retry check, so the message is never shown twice.
   function heroDetailText() {
     var data = root.statusData || {}
-    if (root.showErrorCard())
+    if (root.showErrorCard()) {
+      if (data.label === "Package conflict")
+        return "Run omarchy update in a terminal to resolve it. Details are below."
       return "Details and Retry check are below."
+    }
     return data.detail ? String(data.detail) : ""
   }
 
@@ -1667,6 +1780,8 @@ BarWidget {
     var label = data.label ? String(data.label) : ""
     if (label === "Status unavailable") return "Status unavailable"
     if (label === "Check failed") return "Update check failed"
+    if (label === "Package conflict") return "Package conflict"
+    if (label === "Interrupted") return "Update interrupted"
     if (label === "Stopped") return "Update stopped"
     return "Update error"
   }
@@ -1686,7 +1801,7 @@ BarWidget {
   }
 
   function isUpToDateEmpty() {
-    if (root.isInitialLoading() || root.checkRunning || root.hasRecovery() || root.hasBlockingNews() || root.hasErrorState() || root.isCheckNeededEmpty())
+    if (root.isInitialLoading() || root.checkRunning || root.hasRecovery() || root.hasBlockingNews() || root.hasErrorState() || root.isCheckNeededEmpty() || root.isFinishedWithWarnings())
       return false
     var data = root.statusData || {}
     return (data.phase || "idle") === "idle" && Boolean(data.checked) && root.pendingTotalCount() === 0 && root.pluginItems().length === 0 && !root.hasThemeUpdates()
@@ -2711,7 +2826,7 @@ BarWidget {
               spacing: 10
               Text {
                 textFormat: Text.PlainText
-                text: "Approve these updates? Omarchy will ask for your password in its own window."
+                text: "Approve these updates? Your confirmation is the only approval; Omarchy will ask for your password in its own window."
                 color: root.primaryTextColor()
                 font.family: Style.font.family
                 font.pixelSize: root.bodySize()
@@ -2941,13 +3056,24 @@ BarWidget {
 
               Text {
                 textFormat: Text.PlainText
-                text: (root.statusData && root.statusData.detail) ? String(root.statusData.detail) : "The updater reported an error."
+                text: (root.statusData && root.statusData.detail)
+                  ? String(root.statusData.detail)
+                  : ((root.statusData && root.statusData.label === "Package conflict")
+                      ? "A package conflict stopped the update. Run omarchy update in a terminal so pacman can ask which package to keep."
+                      : "The updater reported an error.")
                 color: root.primaryTextColor()
                 font.family: Style.font.family
                 font.pixelSize: root.bodySize()
                 lineHeight: 1.3
                 width: parent.width
                 wrapMode: Text.Wrap
+              }
+
+              CommandStep {
+                visible: Boolean(root.statusData && root.statusData.label === "Package conflict")
+                number: 1
+                text: "Run Omarchy's update interactively in a terminal so pacman can ask which package to keep:"
+                command: "omarchy update"
               }
 
               Flow {
@@ -3450,26 +3576,30 @@ BarWidget {
             }
           }
 
-          // --- Post-update health check card ---
+          // --- Post-update health and warnings card ---
           Rectangle {
             id: healthCard
             opacity: root.staleDuringCheck() ? 0.55 : 1
-            visible: root.hasHealthReport() && !root.settingsOpen && !root.helpOpen
+            visible: root.showHealthCard() && !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
-            readonly property color failTone: root.toneColor("danger")
-            color: root.healthPassed()
+            readonly property bool showingHealth: root.hasHealthReport() && !root.isUnrelatedFailure()
+            readonly property bool failedTone: (showingHealth && root.hasFailedHealth()) || root.showRollbackBox()
+            readonly property bool warningTone: !failedTone && root.hasUpdateWarnings()
+            readonly property bool accented: failedTone || warningTone
+            readonly property color cardTone: root.toneColor(failedTone ? "danger" : "warning")
+            color: !accented
               ? root.surfaceFill()
-              : Qt.rgba(failTone.r, failTone.g, failTone.b, root.look().high_contrast ? 0.16 : 0.08)
+              : Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.16 : 0.08)
             border.width: root.look().high_contrast ? 1.5 : 1
-            border.color: root.healthPassed()
+            border.color: !accented
               ? root.surfaceBorder()
-              : Qt.rgba(failTone.r, failTone.g, failTone.b, root.look().high_contrast ? 0.90 : 0.55)
+              : Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.90 : 0.55)
             implicitHeight: healthCol.implicitHeight + root.cardPadY() * 2
             height: visible ? implicitHeight : 0
 
             Rectangle {
-              visible: !root.healthPassed()
+              visible: healthCard.accented
               anchors.left: parent.left
               anchors.leftMargin: 5
               anchors.top: parent.top
@@ -3478,7 +3608,7 @@ BarWidget {
               anchors.bottomMargin: 10
               width: 3
               radius: 2
-              color: healthCard.failTone
+              color: healthCard.cardTone
             }
 
             Column {
@@ -3486,7 +3616,7 @@ BarWidget {
               anchors.left: parent.left
               anchors.right: parent.right
               anchors.top: parent.top
-              anchors.leftMargin: root.healthPassed() ? 14 : 18
+              anchors.leftMargin: !healthCard.accented ? 14 : 18
               anchors.rightMargin: 14
               anchors.topMargin: root.cardPadY()
               spacing: root.cardGap()
@@ -3496,7 +3626,7 @@ BarWidget {
                 spacing: 8
                 Text {
                   textFormat: Text.PlainText
-                  text: "Post-update health"
+                  text: healthCard.showingHealth ? "Post-update health" : (root.showRollbackBox() ? "Rollback and recovery" : "Update warnings")
                   color: root.primaryTextColor()
                   font.family: Style.font.family
                   font.pixelSize: root.bodySize()
@@ -3505,6 +3635,7 @@ BarWidget {
                   wrapMode: Text.Wrap
                 }
                 StatusBadge {
+                  visible: healthCard.showingHealth
                   glyph: root.healthPassed() ? "✓" : "■"
                   label: root.healthPassed()
                     ? (root.passedHealthResults().length + " passed")
@@ -3512,11 +3643,65 @@ BarWidget {
                   tone: root.healthPassed() ? "ok" : "danger"
                   maxWidth: parent.width
                 }
+                StatusBadge {
+                  visible: root.hasUpdateWarnings()
+                  glyph: "◆"
+                  label: root.updateWarningsList().length > 0
+                    ? (root.updateWarningsList().length + (root.updateWarningsList().length === 1 ? " warning" : " warnings"))
+                    : "Finished with warnings"
+                  tone: "warning"
+                  maxWidth: parent.width
+                }
+              }
+
+              // Update warnings (e.g. mise/AUR issues or unconfirmed snapshot)
+              Column {
+                id: updateWarningsBlock
+                visible: root.updateWarningsList().length > 0
+                width: parent.width
+                spacing: 6
+                Text {
+                  textFormat: Text.PlainText
+                  text: "◆ Warnings from the last update"
+                  color: root.toneTextColor("warning")
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  font.bold: true
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Repeater {
+                  model: root.updateWarningsList()
+                  Rectangle {
+                    width: healthCol.width
+                    radius: 8
+                    color: root.subtleSurfaceFill()
+                    border.width: 1
+                    border.color: root.surfaceBorder()
+                    implicitHeight: warnRowText.implicitHeight + 14
+                    height: implicitHeight
+                    Text {
+                      id: warnRowText
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.verticalCenter: parent.verticalCenter
+                      anchors.leftMargin: 10
+                      anchors.rightMargin: 10
+                      textFormat: Text.PlainText
+                      text: "◆ " + String(modelData)
+                      color: root.primaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      lineHeight: 1.28
+                      wrapMode: Text.Wrap
+                    }
+                  }
+                }
               }
 
               // Failing health checks (systemd units, URL, port, service, audio, display, network, shell)
               Column {
-                visible: root.failedHealthResults().length > 0
+                visible: healthCard.showingHealth && root.failedHealthResults().length > 0
                 width: parent.width
                 spacing: 6
                 Repeater {
@@ -3561,7 +3746,7 @@ BarWidget {
 
               // Failed systemd units that no failed row above already names
               Column {
-                visible: !root.healthPassed() && root.extraFailedUnits().length > 0
+                visible: healthCard.showingHealth && !root.healthPassed() && root.extraFailedUnits().length > 0
                 width: parent.width
                 spacing: 4
                 Text {
@@ -3590,7 +3775,7 @@ BarWidget {
 
               // Passing health check chips
               Flow {
-                visible: root.passedHealthResults().length > 0
+                visible: healthCard.showingHealth && root.passedHealthResults().length > 0
                 width: parent.width
                 spacing: 6
                 Repeater {
@@ -3607,7 +3792,7 @@ BarWidget {
               // .pacnew / .pacsave notice: up to three paths and how to merge them
               Column {
                 id: pacnewBlock
-                visible: root.pacnewFilesList().length > 0
+                visible: healthCard.showingHealth && root.pacnewFilesList().length > 0
                 width: parent.width
                 spacing: 3
                 Text {
@@ -3665,10 +3850,17 @@ BarWidget {
                 }
               }
 
-              // Clear rollback pointer when health checks fail
+              // Clear rollback pointer when health checks fail or a failed install changed packages
               Rectangle {
                 id: healthRollbackBox
-                visible: !root.healthPassed()
+                visible: root.showRollbackBox()
+                readonly property var snapInfo: root.rollbackSnapshotInfo()
+                readonly property bool noSnapshot: snapInfo.status === "not_taken"
+                readonly property bool unknownSnapshot: snapInfo.status === "unknown"
+                readonly property bool bootEntryMissing: snapInfo.boot_entry_missing
+                readonly property bool knownSnapshot: root.snapshotTarget() !== "<N>"
+                readonly property bool showBootCommands: !noSnapshot && !bootEntryMissing
+                readonly property int stepOffset: noSnapshot ? 0 : (bootEntryMissing ? 1 : (knownSnapshot ? 3 : 2))
                 width: parent.width
                 radius: 8
                 color: root.subtleSurfaceFill()
@@ -3695,24 +3887,85 @@ BarWidget {
                     width: parent.width
                     wrapMode: Text.Wrap
                   }
+                  Text {
+                    visible: healthRollbackBox.noSnapshot
+                    textFormat: Text.PlainText
+                    text: "◆ No pre-update snapshot was taken for this update, so snapshot rollback is not available for it."
+                    color: root.toneTextColor("warning")
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    font.bold: true
+                    lineHeight: 1.28
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  Text {
+                    visible: healthRollbackBox.bootEntryMissing
+                    textFormat: Text.PlainText
+                    text: "◆ Omarchy took " + (healthRollbackBox.knownSnapshot ? ("snapshot " + root.snapshotTarget()) : "a pre-update snapshot") + ", but its boot entry could not be built — it may be missing from the boot menu and omarchy snapshot boot may not find it. Check omarchy snapshot list first."
+                    color: root.toneTextColor("warning")
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    font.bold: true
+                    lineHeight: 1.28
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  Text {
+                    visible: healthRollbackBox.unknownSnapshot
+                    textFormat: Text.PlainText
+                    text: "◆ A pre-update snapshot could not be confirmed. Check omarchy snapshot list or the boot menu."
+                    color: root.toneTextColor("warning")
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    font.bold: true
+                    lineHeight: 1.28
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
                   CommandStep {
+                    visible: healthRollbackBox.bootEntryMissing
                     number: 1
-                    text: "To undo the update, boot the pre-update snapshot from the Limine menu, then restore it:"
+                    text: "List snapshots to find the pre-update snapshot before trying to boot or restore it:"
+                    command: "omarchy snapshot list"
+                  }
+                  CommandStep {
+                    visible: healthRollbackBox.showBootCommands
+                    number: 1
+                    text: "Limine: reboot, open Snapshots in the Limine boot menu, pick " + (healthRollbackBox.knownSnapshot ? ("snapshot " + root.snapshotTarget()) : "the pre-update snapshot") + ", then make it permanent:"
                     command: "omarchy snapshot restore"
                   }
                   CommandStep {
+                    visible: healthRollbackBox.showBootCommands && !healthRollbackBox.knownSnapshot
                     number: 2
-                    text: "See the full rollback guide:"
+                    text: "systemd-boot: list snapshots to find the pre-update number, then run omarchy snapshot boot <N> and after rebooting run omarchy snapshot restore <N>:"
+                    command: "omarchy snapshot list"
+                  }
+                  CommandStep {
+                    visible: healthRollbackBox.showBootCommands && healthRollbackBox.knownSnapshot
+                    number: 2
+                    text: "systemd-boot: boot snapshot " + root.snapshotTarget() + " once:"
+                    command: "omarchy snapshot boot " + root.snapshotTarget()
+                  }
+                  CommandStep {
+                    visible: healthRollbackBox.showBootCommands && healthRollbackBox.knownSnapshot
+                    number: 3
+                    text: "systemd-boot: once it boots and looks right, make it permanent:"
+                    command: "omarchy snapshot restore " + root.snapshotTarget()
+                  }
+                  CommandStep {
+                    number: healthRollbackBox.stepOffset + 1
+                    text: "See the full rollback guide (Limine and systemd-boot):"
                     command: "omarchy-safe-update rollback"
                   }
                   CommandStep {
-                    number: 3
+                    number: healthRollbackBox.stepOffset + 2
                     text: "If the update was interrupted, reset it:"
                     command: "omarchy-safe-update recover"
                   }
                   CommandStep {
-                    number: 4
-                    text: "Restore ~/.config from the pre-update backup:"
+                    number: healthRollbackBox.stepOffset + 3
+                    text: "Restore ~/.config from the pre-update backup (a snapshot does not restore home):"
                     command: "omarchy-safe-update restore-config"
                   }
                 }

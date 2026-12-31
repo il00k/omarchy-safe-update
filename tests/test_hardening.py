@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from helpers import TempHome
-from osu import check, config, flow, menu, news, recovery, snapshot, timer
+from osu import check, config, flow, menu, news, recovery, timer
 from osu.cli import main
 from osu.config import ConfigError, load
 from osu.flow import acknowledge_news, approve, check_now
@@ -148,102 +148,6 @@ class ScopedNewsAcknowledgementTests(unittest.TestCase):
                 code = main(["ack-news", "--yes"])
             self.assertEqual(code, 0)
             self.assertFalse(load_state()["arch_news_blocking"])
-
-
-class SnapPacHookHardeningTests(unittest.TestCase):
-    SNAP_PAC_PRE = (
-        "[Trigger]\nOperation = Upgrade\nOperation = Install\nOperation = Remove\nType = Package\nTarget = *\n\n"
-        "[Action]\nDescription = Performing snapper pre snapshots...\nDepends = snap-pac\n"
-        "When = PreTransaction\nExec = /usr/share/libalpm/scripts/snap-pac pre\nAbortOnFail\nNeedsTargets\n"
-    )
-
-    def _setup(self, env: TempHome) -> None:
-        folder = env.root / "snapper-configs"
-        folder.mkdir(exist_ok=True)
-        (folder / "root").write_text('SUBVOLUME="/"\n', encoding="utf-8")
-
-    def _hook(self, env: TempHome, body: str | None, folder: str = "usr-alpm-hooks", name: str = "05-snap-pac-pre.hook"):
-        hooks = env.root / folder
-        hooks.mkdir(exist_ok=True)
-        path = hooks / name
-        if body is None:
-            path.symlink_to("/dev/null")
-        else:
-            path.write_text(body, encoding="utf-8")
-
-    def _strategy(self) -> str:
-        with mock.patch("osu.snapshot.which", lambda name: "/usr/bin/snapper" if name == "snapper" else None):
-            return snapshot.detect_strategy()["strategy"]
-
-    def test_wrapper_commands_are_not_snap_pac(self) -> None:
-        for exec_line in (
-            "/usr/bin/echo snap-pac pre",
-            "/usr/bin/echo /usr/share/libalpm/scripts/snap-pac pre",
-            "/bin/sh -c 'snap-pac pre'",
-            "/usr/bin/env snap-pac pre",
-            "snap-pac",
-            "snap-pac post pre",
-        ):
-            with self.subTest(exec_line=exec_line), TempHome() as env:
-                self._setup(env)
-                body = self.SNAP_PAC_PRE.replace("/usr/share/libalpm/scripts/snap-pac pre", exec_line)
-                self._hook(env, body)
-                self.assertEqual(self._strategy(), "osu-managed")
-
-    def test_bare_snap_pac_pre_still_counts(self) -> None:
-        with TempHome() as env:
-            self._setup(env)
-            self._hook(env, self.SNAP_PAC_PRE.replace("/usr/share/libalpm/scripts/snap-pac pre", "snap-pac pre"))
-            self.assertEqual(self._strategy(), "pacman-hook")
-
-    def test_negated_target_is_not_every_upgrade(self) -> None:
-        for extra in ("Target = !linux\n", "Target = !*\n"):
-            with self.subTest(extra=extra), TempHome() as env:
-                self._setup(env)
-                self._hook(env, self.SNAP_PAC_PRE.replace("Target = *\n", "Target = *\n" + extra))
-                self.assertEqual(self._strategy(), "osu-managed")
-
-    def test_pacman_conf_hookdir_replaces_the_default_folder(self) -> None:
-        with TempHome() as env:
-            self._setup(env)
-            custom = env.root / "custom-hooks"
-            (env.root / "pacman.conf").write_text(
-                f"[options]\nHookDir = {custom}\n\n[core]\nInclude = /etc/pacman.d/mirrorlist\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(snapshot.hook_dirs(), (env.root / "usr-alpm-hooks", custom))
-            # The default folder is not read once HookDir is set.
-            self._hook(env, self.SNAP_PAC_PRE, folder="alpm-hooks")
-            self.assertEqual(self._strategy(), "osu-managed")
-            self._hook(env, self.SNAP_PAC_PRE, folder="custom-hooks")
-            self.assertEqual(self._strategy(), "pacman-hook")
-
-    def test_hookdir_mask_overrides_the_packaged_hook(self) -> None:
-        with TempHome() as env:
-            self._setup(env)
-            custom = env.root / "custom-hooks"
-            (env.root / "pacman.conf").write_text(f"[options]\nHookDir = {custom}\n", encoding="utf-8")
-            self._hook(env, self.SNAP_PAC_PRE)
-            self.assertEqual(self._strategy(), "pacman-hook")
-            self._hook(env, None, folder="custom-hooks")
-            self.assertEqual(self._strategy(), "osu-managed")
-
-    def test_later_hookdir_wins_and_other_sections_are_ignored(self) -> None:
-        with TempHome() as env:
-            first, second = env.root / "first", env.root / "second"
-            (env.root / "pacman.conf").write_text(
-                f"[options]\nHookDir = {first}\n#HookDir = /nope\nHookDir = {second}\n[extra]\nHookDir = /elsewhere\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(snapshot.hook_dirs(), (env.root / "usr-alpm-hooks", first, second))
-            self._setup(env)
-            self._hook(env, self.SNAP_PAC_PRE, folder="first")
-            self._hook(env, "[Action]\nWhen = PostTransaction\nExec = /bin/true\n", folder="second")
-            self.assertEqual(self._strategy(), "osu-managed")
-
-    def test_without_pacman_conf_the_default_folder_is_used(self) -> None:
-        with TempHome() as env:
-            self.assertEqual(snapshot.hook_dirs(), (env.root / "usr-alpm-hooks", env.root / "alpm-hooks"))
 
 
 class CheckCommandConstantTests(unittest.TestCase):
@@ -446,47 +350,51 @@ class RecoveryAndCancelTests(unittest.TestCase):
         self.assertFalse(recovery.pacman_running(runner))
         self.assertEqual(runner.call_args.args[0], ["/usr/bin/pgrep", "-x", "pacman"])
 
-    def _install_events(self, env: TempHome, strategy: str, cancel_after_snapshot: bool = False):
+    def _install_events(self, env: TempHome, configured: bool, cancel_after_backup: bool = False):
         update = Updatable(env)
         check_now(load(), dry_run=True, runner=PACMAN_IDLE)
         events: list[str] = []
         real_cancel, real_set = flow._cancel_requested, flow._set
+        real_backup = flow.backup.create_backup
 
         def cancel_requested() -> bool:
             events.append("cancel")
-            return (cancel_after_snapshot and "snapshot" in events) or real_cancel()
+            return (cancel_after_backup and "backup" in events) or real_cancel()
 
         def set_phase(state, **fields):
             if "phase" in fields:
                 events.append(f"set:{fields['phase']}")
             return real_set(state, **fields)
 
-        def created():
-            events.append("snapshot")
-            return True, "Took snapshot 9."
+        def backed_up():
+            events.append("backup")
+            return real_backup()
 
-        plan = {"strategy": strategy, "ok": True, "detail": strategy}
-        with mock.patch("osu.snapshot.detect_strategy", return_value=plan), mock.patch(
+        plan = {
+            "strategy": "omarchy" if configured else "unavailable",
+            "configured": configured,
+            "detail": "Omarchy will snapshot first." if configured else "Snapper isn't configured.",
+        }
+        with mock.patch("osu.snapshot.snapshot_plan", return_value=plan), mock.patch(
             "osu.flow._cancel_requested", side_effect=cancel_requested
         ), mock.patch("osu.flow._set", side_effect=set_phase), mock.patch(
-            "osu.snapshot.create_snapshot", side_effect=created
+            "osu.flow.backup.create_backup", side_effect=backed_up
         ):
-            state, _out = silent(approve, quiet_cfg(snapshot=True), assume_yes=True, runner=PACMAN_IDLE)
+            state, _out = silent(approve, quiet_cfg(snapshot=configured), assume_yes=True, runner=PACMAN_IDLE)
         return update, state, events
 
     def test_cancel_is_rechecked_right_before_installing_on_every_path(self) -> None:
-        for strategy in ("pacman-hook", "osu-managed"):
-            with self.subTest(strategy=strategy), TempHome() as env:
-                update, _state, events = self._install_events(env, strategy)
+        for configured in (True, False):
+            with self.subTest(configured=configured), TempHome() as env:
+                update, _state, events = self._install_events(env, configured)
                 self.assertTrue(update.log.exists())
                 installing = events.index("set:installing")
                 self.assertEqual(events[installing - 1], "cancel")
-                if strategy == "osu-managed":
-                    self.assertLess(events.index("snapshot"), installing - 1)
+                self.assertLess(events.index("backup"), installing - 1)
 
-    def test_cancel_after_the_snapshot_never_reaches_installing(self) -> None:
+    def test_cancel_after_the_backup_never_reaches_installing(self) -> None:
         with TempHome() as env:
-            update, state, events = self._install_events(env, "osu-managed", cancel_after_snapshot=True)
+            update, state, events = self._install_events(env, True, cancel_after_backup=True)
             self.assertFalse(update.log.exists())
             self.assertIn("Cancelled", state["detail"])
             self.assertNotIn("set:installing", events)

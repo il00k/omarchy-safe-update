@@ -33,9 +33,9 @@ disable_timer omarchy-safe-update-retry.timer
 for unit in omarchy-safe-update.service omarchy-safe-update.timer \
   omarchy-safe-update-retry.service omarchy-safe-update-retry.timer; do
   path="$UNIT_DIR/$unit"
-  if [[ -f $path ]] && grep -q "Managed by omarchy-safe-update" "$path"; then
+  if [[ -f $path && ! -L $path ]] && grep -q "Managed by omarchy-safe-update" "$path"; then
     rm -f -- "$path"
-  elif [[ -e $path ]]; then
+  elif [[ -e $path || -L $path ]]; then
     LEFTOVER+=("$path (not owned by this app)")
   fi
 done
@@ -50,34 +50,35 @@ elif [[ -e $BIN ]]; then
   LEFTOVER+=("$BIN")
 fi
 
-if [[ -d $PLUGIN_DIR && -f $PLUGIN_DIR/.osu-owned ]]; then
+if [[ -d $PLUGIN_DIR && ! -L $PLUGIN_DIR && -f $PLUGIN_DIR/.osu-owned && ! -L $PLUGIN_DIR/.osu-owned ]]; then
   if command -v omarchy >/dev/null 2>&1; then
     omarchy plugin disable io.github.il00k.safe-update >/dev/null 2>&1 || true
     omarchy plugin remove io.github.il00k.safe-update --yes >/dev/null 2>&1 || rm -rf -- "$PLUGIN_DIR"
   else
     rm -rf -- "$PLUGIN_DIR"
   fi
-elif [[ -e $PLUGIN_DIR ]]; then
+elif [[ -e $PLUGIN_DIR || -L $PLUGIN_DIR ]]; then
   LEFTOVER+=("$PLUGIN_DIR")
 fi
 
-if [[ -f $DESKTOP_FILE ]] && grep -q "X-Omarchy-Safe-Update=true" "$DESKTOP_FILE"; then
+if [[ -f $DESKTOP_FILE && ! -L $DESKTOP_FILE ]] && grep -q "X-Omarchy-Safe-Update=true" "$DESKTOP_FILE"; then
   rm -f -- "$DESKTOP_FILE"
   if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$(dirname "$DESKTOP_FILE")" >/dev/null 2>&1 || true
   fi
-elif [[ -e $DESKTOP_FILE ]]; then
+elif [[ -e $DESKTOP_FILE || -L $DESKTOP_FILE ]]; then
   LEFTOVER+=("$DESKTOP_FILE")
 fi
 
-if [[ -f $ICON_FILE ]] && grep -q "Omarchy Safe Update" "$ICON_FILE"; then
+if [[ -f $ICON_FILE && ! -L $ICON_FILE ]] && grep -q "Omarchy Safe Update" "$ICON_FILE"; then
   rm -f -- "$ICON_FILE"
-elif [[ -e $ICON_FILE ]]; then
+elif [[ -e $ICON_FILE || -L $ICON_FILE ]]; then
   LEFTOVER+=("$ICON_FILE")
 fi
 
 HYPR_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
 LUA_RULE="$HYPR_DIR/omarchy-safe-update.lua"
+# Written by earlier versions only.
 CONF_RULE="$HYPR_DIR/omarchy-safe-update.conf"
 hypr_config_target() {
   local path="$1"
@@ -96,57 +97,105 @@ hypr_config_target() {
   fi
   return 1
 }
+# Earlier versions appended a marked block to hyprland.lua (or hyprland.conf).
+# This version only asks you to add the require line yourself. Once the rule
+# file is gone that line would make Hyprland's config fail, so the legacy
+# block is always removed, and a bare require/source line only when the rule
+# file it loads belonged to this app (or is already gone).
+owned_or_absent() {
+  local path="$1"
+  [[ ! -e $path && ! -L $path ]] && return 0
+  [[ -f $path && ! -L $path ]] && grep -q "Managed by omarchy-safe-update" "$path"
+}
 remove_marked_block() {
   local path="$1"
   local begin="$2"
   local end="$3"
+  local strip_bare="$4"
   local target
   target="$(hypr_config_target "$path")" || return 0
-  if grep -q -- "$begin" "$target"; then
-    python3 - "$target" "$begin" "$end" <<'PY'
-import pathlib, sys
+  if grep -qF -- "omarchy-safe-update" "$target"; then
+    python3 - "$target" "$begin" "$end" "$strip_bare" <<'PY'
+import os, pathlib, re, stat, sys, tempfile
 path = pathlib.Path(sys.argv[1])
-begin, end = sys.argv[2], sys.argv[3]
-lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+begin, end, strip_bare = sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+original = path.read_text(encoding="utf-8")
+lines = original.splitlines(keepends=True)
+# require("hypr.omarchy-safe-update"), single quotes, no parentheses, a
+# trailing ; or -- comment. A commented-out line is left alone.
+REQUIRE = re.compile(r"""^require\s*\(?\s*(["'])hypr\.omarchy-safe-update\1\s*\)?\s*;?\s*(--.*)?$""")
+SOURCE = re.compile(r"^source\s*=\s*\S*omarchy-safe-update\.conf\s*(#.*)?$")
+
+
+def ours(stripped):
+    return bool(REQUIRE.match(stripped) or SOURCE.match(stripped))
+
+
 starts = [i for i, line in enumerate(lines) if line.strip() == begin]
-if not starts:
-    raise SystemExit(0)
-start = starts[0]
-end_at = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == end), None)
-if end_at is None:
-    # Keep later config lines. Drop only this app's begin marker and require/source line.
-    kept = []
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped == begin:
-            continue
-        if stripped == 'require("hypr.omarchy-safe-update")' or stripped.startswith("source = ") and stripped.endswith("omarchy-safe-update.conf"):
-            continue
-        kept.append(line)
-    path.write_text("".join(kept), encoding="utf-8")
-    raise SystemExit(0)
-kept = lines[:start] + lines[end_at + 1 :]
-path.write_text("".join(kept), encoding="utf-8")
+if starts:
+    start = starts[0]
+    end_at = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == end), None)
+    if end_at is not None:
+        lines = lines[:start] + lines[end_at + 1 :]
+    else:
+        # No end marker: drop only the begin marker and this app's own line after it.
+        kept, after = [], False
+        for line in lines:
+            stripped = line.strip()
+            if stripped == begin:
+                after = True
+                continue
+            if after and ours(stripped):
+                after = False
+                continue
+            kept.append(line)
+        lines = kept
+if strip_bare:
+    lines = [line for line in lines if not ours(line.strip())]
+updated = "".join(lines)
+if updated == original:
+    sys.exit(0)
+# Write beside the file and rename over it, so Hyprland never reads a
+# half-written config and the file keeps its mode.
+mode = stat.S_IMODE(path.stat().st_mode)
+fd, tmp = tempfile.mkstemp(prefix=".osu-uninstall-", dir=str(path.parent))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(updated)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+except BaseException:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 PY
   fi
 }
-remove_marked_block "$HYPR_DIR/hyprland.lua" "-- BEGIN omarchy-safe-update" "-- END omarchy-safe-update"
-remove_marked_block "$HYPR_DIR/hyprland.conf" "# BEGIN omarchy-safe-update" "# END omarchy-safe-update"
-if [[ -f $LUA_RULE ]] && grep -q "Managed by omarchy-safe-update" "$LUA_RULE"; then
+lua_strip=0
+owned_or_absent "$LUA_RULE" && lua_strip=1
+conf_strip=0
+owned_or_absent "$CONF_RULE" && conf_strip=1
+remove_marked_block "$HYPR_DIR/hyprland.lua" "-- BEGIN omarchy-safe-update" "-- END omarchy-safe-update" "$lua_strip"
+remove_marked_block "$HYPR_DIR/hyprland.conf" "# BEGIN omarchy-safe-update" "# END omarchy-safe-update" "$conf_strip"
+if [[ -f $LUA_RULE && ! -L $LUA_RULE ]] && grep -q "Managed by omarchy-safe-update" "$LUA_RULE"; then
   rm -f -- "$LUA_RULE"
-elif [[ -e $LUA_RULE ]]; then
+elif [[ -e $LUA_RULE || -L $LUA_RULE ]]; then
   LEFTOVER+=("$LUA_RULE")
 fi
-if [[ -f $CONF_RULE ]] && grep -q "Managed by omarchy-safe-update" "$CONF_RULE"; then
+if [[ -f $CONF_RULE && ! -L $CONF_RULE ]] && grep -q "Managed by omarchy-safe-update" "$CONF_RULE"; then
   rm -f -- "$CONF_RULE"
-elif [[ -e $CONF_RULE ]]; then
+elif [[ -e $CONF_RULE || -L $CONF_RULE ]]; then
   LEFTOVER+=("$CONF_RULE")
 fi
 if command -v hyprctl >/dev/null 2>&1; then
   hyprctl reload >/dev/null 2>&1 || true
 fi
 
-if [[ -d $PREFIX && -f $PREFIX/.osu-owned ]]; then
+if [[ -d $PREFIX && ! -L $PREFIX && -f $PREFIX/.osu-owned && ! -L $PREFIX/.osu-owned ]]; then
   rm -rf -- "$PREFIX"
 fi
 

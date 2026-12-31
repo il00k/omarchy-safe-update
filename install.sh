@@ -110,12 +110,11 @@ if [[ -e $PREFIX && ! -f $PREFIX/.osu-owned ]]; then
   fi
 fi
 
-rm -rf -- "${PREFIX:?}/lib" "${PREFIX:?}/helpers" "${PREFIX:?}/plugin" "${PREFIX:?}/waybar" "${PREFIX:?}/share"
-mkdir -p -- "$PREFIX/lib" "$PREFIX/helpers" "$PREFIX/plugin" "$PREFIX/waybar" "$PREFIX/share"
+rm -rf -- "${PREFIX:?}/lib" "${PREFIX:?}/helpers" "${PREFIX:?}/plugin" "${PREFIX:?}/share"
+mkdir -p -- "$PREFIX/lib" "$PREFIX/helpers" "$PREFIX/plugin" "$PREFIX/share"
 cp -a -- "$ROOT/lib/osu" "$PREFIX/lib/"
 cp -a -- "$ROOT/helpers/omarchy-safe-update-download" "$PREFIX/helpers/"
 cp -a -- "$ROOT/plugin/." "$PREFIX/plugin/"
-cp -a -- "$ROOT/waybar/." "$PREFIX/waybar/"
 cp -a -- "$ROOT/share/." "$PREFIX/share/"
 install -m 0755 -- "$ROOT/bin/omarchy-safe-update" "$PREFIX/omarchy-safe-update"
 printf 'omarchy-safe-update\n' >"$PREFIX/.osu-owned"
@@ -179,58 +178,25 @@ refuse_unowned_rule() {
   fi
 }
 
-hypr_config_target() {
-  local path="$1"
-  local target
-  if [[ -L $path ]]; then
-    target="$(readlink -f -- "$path" || true)"
-    if [[ -z $target || ! -f $target || -L $target ]]; then
-      echo "Could not follow $path to a regular Hyprland config file." >&2
-      return 1
-    fi
-    printf '%s\n' "$target"
-    return 0
-  fi
-  if [[ -f $path ]]; then
-    printf '%s\n' "$path"
-    return 0
-  fi
-  return 1
-}
+# omarchy-refresh-hyprland overwrites hyprland.lua and the other files it
+# ships, so this installer never edits them. It writes its own file, which no
+# Omarchy refresh touches, and asks you to require it.
+HYPR_RULE_REQUIRE='require("hypr.omarchy-safe-update")'
+hypr_rule_required=0
 
 install_window_rule() {
   local hypr_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hypr"
   local lua_rule="$hypr_dir/omarchy-safe-update.lua"
-  local conf_rule="$hypr_dir/omarchy-safe-update.conf"
   local lua_main="$hypr_dir/hyprland.lua"
-  local conf_main="$hypr_dir/hyprland.conf"
-  local marker_begin="-- BEGIN omarchy-safe-update"
-  local marker_end="-- END omarchy-safe-update"
-  local lua_target=""
-  local conf_target=""
   mkdir -p -- "$hypr_dir"
   refuse_unowned_rule "$lua_rule" || return 1
-  refuse_unowned_rule "$conf_rule" || return 1
   cat >"$lua_rule" <<'EOF'
 -- Managed by omarchy-safe-update. Do not edit; reinstall to restore.
 -- Float and center the Safe Update status window.
 o.window({ class = "^org.quickshell$", title = "^Omarchy Safe Update$" }, { float = true, center = true })
 EOF
-  cat >"$conf_rule" <<'EOF'
-# Managed by omarchy-safe-update. Do not edit; reinstall to restore.
-windowrulev2 = float, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
-windowrulev2 = center, class:^(org.quickshell)$, title:^(Omarchy Safe Update)$
-EOF
-  if [[ -e $lua_main || -L $lua_main ]]; then
-    lua_target="$(hypr_config_target "$lua_main")" || return 1
-    if ! grep -q 'require("hypr.omarchy-safe-update")' "$lua_target"; then
-      printf '\n%s\nrequire("hypr.omarchy-safe-update")\n%s\n' "$marker_begin" "$marker_end" >>"$lua_target"
-    fi
-  elif [[ -e $conf_main || -L $conf_main ]]; then
-    conf_target="$(hypr_config_target "$conf_main")" || return 1
-    if ! grep -q 'omarchy-safe-update.conf' "$conf_target"; then
-      printf '\n# BEGIN omarchy-safe-update\nsource = %s\n# END omarchy-safe-update\n' "$conf_rule" >>"$conf_target"
-    fi
+  if [[ -f $lua_main ]] && grep -qF -- "$HYPR_RULE_REQUIRE" "$lua_main"; then
+    hypr_rule_required=1
   fi
   if command -v hyprctl >/dev/null 2>&1; then
     hyprctl reload >/dev/null 2>&1 || true
@@ -266,4 +232,9 @@ echo "Installed omarchy-safe-update."
 echo "Default mode is notify-only. Nothing is installed until you approve."
 echo "Check status: omarchy-safe-update status"
 echo "Optional download helper is NOT installed. See the README if you want it."
-echo "If you use Waybar, add the snippet in $PREFIX/waybar/module.jsonc"
+if [[ $hypr_rule_required -eq 0 ]]; then
+  echo
+  echo "To float the status window, add this line to ~/.config/hypr/hyprland.lua:"
+  echo "  $HYPR_RULE_REQUIRE"
+  echo "omarchy-refresh-hyprland rewrites hyprland.lua, so add it again after a refresh."
+fi

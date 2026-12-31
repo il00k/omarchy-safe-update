@@ -30,7 +30,7 @@ When a wait is active, the bar turns orange and the label says **Waiting**. The 
 
 ## Health checks
 
-Health checks run after a successful `omarchy update`. You can also run them yourself:
+Health checks run after `omarchy update` finishes. They also run when it exits with an error after packages had already changed (for example a boot-file check that failed, or an interrupted run), so a half-finished update is never reported as "nothing was installed". You can also run them yourself:
 
 ```bash
 omarchy-safe-update health
@@ -43,6 +43,16 @@ Built-in checks, all on by default:
 - **shell** — Omarchy shell or Quickshell is running
 
 These checks only read status. They never stop or restart a service.
+
+## Restart needed
+
+After an update, status says **Restart to finish the update** when any of the checks Omarchy's `omarchy-update-restart` uses is true:
+
+- the running kernel's `/usr/lib/modules/<uname -r>/modules.builtin` is gone or no package owns it (`pacman -Qo`), so the running kernel was upgraded or removed
+- Omarchy left `~/.local/state/omarchy/reboot-required`
+- a running Hyprland's binary was replaced on disk (`/proc/<pid>/exe` ends in `(deleted)`)
+
+It also says so when this update changed microcode, firmware, or core libraries. When Omarchy could not verify the boot files, no restart is suggested at all: like `omarchy update`, this app says not to reboot until `omarchy update` completes. Omarchy's update runs with `-y`, so it prints a "reboot later" note instead of asking to reboot, and this app's health checks always get to run first.
 
 Failed checks are retried for `health.retry_seconds` (default 120). If a check still fails, the bar turns orange, the label says **Needs attention**, and rollback steps are printed.
 

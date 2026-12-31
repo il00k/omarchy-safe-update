@@ -79,7 +79,7 @@ class StatusTests(unittest.TestCase):
         self.assertFalse(state["checked"])
         self.assertNotIn("up to date", state["detail"].lower())
 
-    def test_waybar_colors_are_only_blue_orange_gray(self) -> None:
+    def test_bar_colors_are_only_blue_orange_gray(self) -> None:
         status = public_status(default_state())
         self.assertIn(status["color"], {"blue", "orange", "gray"})
 
@@ -553,10 +553,10 @@ class TimerTests(unittest.TestCase):
 
 class MiscTests(unittest.TestCase):
     def test_omarchy_update_flags(self) -> None:
+        # One approval in this app; -y keeps Omarchy from asking a second time.
         argv = omarchy_update_argv()
-        self.assertEqual(argv, ["omarchy", "update"])
+        self.assertEqual(argv, ["omarchy", "update", "-y"])
         self.assertNotIn("--noconfirm", argv)
-        self.assertNotIn("-y", argv)
 
     def test_quiet_hours_hold_routine_notices(self) -> None:
         cfg = load.__defaults__ and DEFAULTS

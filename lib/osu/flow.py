@@ -2,14 +2,30 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
-from osu import atomic, backup, check, conditions, download, health, news, notify, preflight, progress, recovery, snapshot, timer
+from osu import (
+    atomic,
+    backup,
+    check,
+    conditions,
+    download,
+    health,
+    news,
+    notify,
+    preflight,
+    progress,
+    recovery,
+    snapshot,
+    timer,
+    updatelog,
+)
 from osu.paths import cancel_flag, ensure_private_dir, state_dir
 from osu.risk import classify
-from osu.runner import Result, run, run_passthrough, which
+from osu.runner import Result, run, run_passthrough, scrubbed_env, which
 from osu.state import (
     append_history,
     exclusive_lock,
@@ -22,6 +38,9 @@ from osu.state import (
 )
 
 Runner = Callable[..., Result]
+
+# Omarchy's firmware updater. This app never runs it.
+FIRMWARE_COMMAND = "omarchy-update-firmware"
 
 
 def _set(state: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
@@ -159,10 +178,21 @@ def _guard_reasons(cfg: dict[str, Any], runner: Runner) -> list[str]:
 
 def _preflight(cfg: dict[str, Any], state: dict[str, Any], runner: Runner) -> list[str]:
     """Run pre-flight checks, store them, and return the blocking reasons."""
-    results = preflight.run_preflight(cfg, list(state.get("packages") or []), runner=runner)
+    results = preflight.run_preflight(cfg, runner=runner)
+    _record_snapshot_plan(cfg, state)
     state["preflight"] = results
     state["preflight_ok"] = not any(item["blocking"] for item in results)
     return preflight.blocking_reasons(results)
+
+
+def _record_snapshot_plan(cfg: dict[str, Any], state: dict[str, Any]) -> dict[str, Any]:
+    """Store whether Omarchy's own snapshot will be taken. Runs nothing as root."""
+    plan = snapshot.snapshot_plan()
+    require = bool(cfg["backup"]["require_snapshot"])
+    state["snapshot_strategy"] = plan["strategy"] if plan["configured"] or require else "skipped"
+    state["snapshot_configured"] = plan["configured"]
+    state["snapshot_detail"] = plan["detail"]
+    return plan
 
 
 def _merge_reasons(reasons: list[str], preflight_reasons: list[str]) -> list[str]:
@@ -181,8 +211,8 @@ def _interrupted(state: dict[str, Any], runner: Runner) -> bool:
     Callers hold this app's lock, so a stored update phase cannot be live.
     """
     if state.get("phase") == "preparing":
-        # Cut off during the backup or the snapshot prompt, before omarchy
-        # update started. Nothing was installed, so no pacman recovery is needed.
+        # Cut off during the backup, before omarchy update started. Nothing
+        # was installed, so no pacman recovery is needed.
         _set(
             state,
             phase="ready" if int(state.get("pending_count") or 0) > 0 else "idle",
@@ -241,6 +271,43 @@ def _refresh_news(state: dict[str, Any]) -> None:
     _apply_news(state, result, checked_at)
 
 
+def _print_news_offline(state: dict[str, Any]) -> None:
+    if state.get("arch_news_offline") or state.get("arch_news_warning"):
+        print("WARNING: " + news.safe_text(
+            state.get("arch_news_warning")
+            or "Arch news could not be checked. Read https://archlinux.org/news/ before updating."
+        ))
+
+
+def _late_news_refresh(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Recheck the news after the prompt and return the posts that block.
+
+    The user already read the earlier warning, so a feed that only now
+    became unreachable is reported again before anything installs.
+    """
+    _refresh_news(state)
+    blocking = news.blocking_items(state)
+    if not blocking and state.get("arch_news_offline"):
+        _print_news_offline(state)
+    return blocking
+
+
+def _news_blocked_approval(state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Blocking news at approval drops any approval and any wait that depended on it."""
+    print(_news_block_message(items))
+    _print_news_items(items)
+    changes: dict[str, Any] = {"approved_at": "", "retry_needed": False, "waiting_for": []}
+    if state.get("phase") in {"waiting", "ready"}:
+        pending = int(state.get("pending_count") or 0) > 0
+        changes.update(
+            phase="ready" if pending else "idle",
+            color="orange",
+            label="Updates ready" if pending else "Notices",
+            detail=f"{_news_block_message(items)} Nothing was installed.",
+        )
+    return _set(state, **changes)
+
+
 def _advance_news_cutoff(state: dict[str, Any], before: datetime | None) -> None:
     """After an update, move the news cutoff to the last check that reached the feed.
 
@@ -263,7 +330,18 @@ def _check_and_download(
     dry_run: bool,
     runner: Runner,
 ) -> dict[str, Any]:
-    _set(state, phase="checking", color="gray", label="Checking…", detail="Looking for updates.")
+    _set(
+        state,
+        phase="checking",
+        color="gray",
+        label="Checking…",
+        detail="Looking for updates.",
+        # A new check starts a new cycle; the last update's result is in history.
+        update_warnings=[],
+        failure_reason="",
+        update_exit_code=None,
+        packages_changed=None,
+    )
     progress.start_activity("checking", "Checking…")
     news_checked_at = iso()
     report = check.collect(
@@ -279,7 +357,7 @@ def _check_and_download(
     firmware = check.firmware_notices(report)
     if firmware:
         held_notes.append(
-            f"{len(firmware)} firmware update(s) available. Run: omarchy update firmware"
+            f"{len(firmware)} firmware update(s) available. Run: {FIRMWARE_COMMAND}"
         )
     if report.get("plugins_held"):
         held_notes.append(_held_note(len(report["plugins_held"]), "plugin"))
@@ -423,12 +501,10 @@ def approve(
             return state
         # A post published since the last check must block this approval too.
         _refresh_news(state)
-        save_state(state)
         blocking_news = news.blocking_items(state)
         if blocking_news:
-            print(_news_block_message(blocking_news))
-            _print_news_items(blocking_news)
-            return state
+            return _news_blocked_approval(state, blocking_news)
+        save_state(state)
         print(news.safe_text(state.get("label")))
         print(news.safe_text(state.get("detail")))
         if state.get("packages"):
@@ -442,11 +518,14 @@ def approve(
             print("Arch news:")
             for title in state["news"]:
                 print(f"  {news.safe_text(title, 200)}")
-        if state.get("arch_news_offline") or state.get("arch_news_warning"):
-            print("WARNING: " + news.safe_text(
-                state.get("arch_news_warning")
-                or "Arch news could not be checked. Read https://archlinux.org/news/ before updating."
-            ))
+        _print_news_offline(state)
+        plan = _record_snapshot_plan(cfg, state)
+        if plan["configured"]:
+            print("Snapshot: " + plan["detail"])
+        else:
+            print("Warning: " + plan["detail"])
+            if cfg["backup"]["require_snapshot"]:
+                print("The install will stop while backup.require_snapshot = true.")
         prompt = "Approve this update? Type yes to continue: "
         _clear_cancel_flag()
         state["cancel_requested"] = False
@@ -470,21 +549,17 @@ def approve(
         if (state.get("last_check") or "") != reviewed_check or list(state.get("packages") or []) != reviewed_packages:
             print("The update list changed while approval was open. Review it and approve again.")
             return state
+        # A post published while the prompt was open must block this approval too.
+        blocking_news = _late_news_refresh(state)
+        if blocking_news:
+            return _news_blocked_approval(state, blocking_news)
+        # A cancel sent while the news was being fetched still wins.
+        if _cancel_requested():
+            return _cancelled_before_install(state)
         state["approved_at"] = iso()
         state["cancel_requested"] = False
         save_state(state)
-    return continue_after_approval(cfg, dry_run=dry_run, runner=runner)
-
-
-def continue_after_approval(
-    cfg: dict[str, Any],
-    *,
-    dry_run: bool = False,
-    runner: Runner = run,
-) -> dict[str, Any]:
-    """Run right after the user typed yes in the approval terminal."""
-    with exclusive_lock():
-        state = load_state()
+        # Keep the lock: nothing may change the state between yes and the install.
         return _continue_waiting(cfg, state, dry_run=dry_run, runner=runner, interactive=True)
 
 
@@ -512,7 +587,13 @@ def _continue_waiting(
     runner: Runner,
     interactive: bool,
 ) -> dict[str, Any]:
-    if state.get("cancel_requested"):
+    if _paused(state):
+        # A pause always wins; never turn it back into a ready or waiting state.
+        if interactive:
+            print("Updates are paused.")
+        return state
+    if state.get("cancel_requested") or cancel_flag().is_file():
+        _clear_cancel_flag()
         return _set(
             state,
             phase="ready",
@@ -585,12 +666,67 @@ def _ready_for_approval(cfg: dict[str, Any], state: dict[str, Any], runner: Runn
     )
 
 
-OMARCHY_UPDATE_ARGV = ("omarchy", "update")
+OMARCHY_UPDATE_ARGV = ("omarchy", "update", "-y")
+
+# A caller's leftovers must not make omarchy update skip its own transcript,
+# reuse another run's lock, or start inside the conflict handler.
+UPDATE_ENV_DROP = (
+    "OMARCHY_UPDATE_LOGGED",
+    "OMARCHY_UPDATE_LOCK_FD",
+    "OMARCHY_UPDATE_CONFLICT",
+    "OMARCHY_UPDATE_INTERACTIVE",
+    "OMARCHY_UPDATE_RETRY",
+)
+
+SIGNAL_EXITS = {
+    129: "hung up (its terminal closed)",
+    130: "interrupted",
+    143: "terminated",
+    -1: "hung up (its terminal closed)",
+    -2: "interrupted",
+    -15: "terminated",
+    -9: "killed",
+}
 
 
 def omarchy_update_argv() -> list[str]:
-    """Current Omarchy accepts `omarchy update` and `omarchy update -y`, not --noconfirm."""
+    """`-y` skips Omarchy's own start prompt; this app's approval is the only one."""
     return list(OMARCHY_UPDATE_ARGV)
+
+
+def omarchy_update_env() -> dict[str, str]:
+    env = scrubbed_env()
+    for key in UPDATE_ENV_DROP:
+        env.pop(key, None)
+    # Unattended, omarchy-update-restart prints "reboot later" instead of
+    # offering a reboot that would end this process before the health checks.
+    env["OMARCHY_UPDATE_UNATTENDED"] = "1"
+    return env
+
+
+BOOT_DO_NOT_REBOOT = "Do not reboot until omarchy update completes."
+
+
+def failure_reason(code: int, outcome: dict[str, Any]) -> str:
+    """The exact reason omarchy update stopped, as far as its logs show it."""
+    status = f"omarchy update exited with status {code}."
+    if outcome.get("boot_unverified"):
+        # First: packages already changed, and a reboot now may not boot.
+        return (
+            "Omarchy could not verify the updated boot files. " + BOOT_DO_NOT_REBOOT + " " + status
+        )
+    if outcome.get("conflict"):
+        return (
+            "A package conflict stopped the update: pacman needs you to choose which package to keep. "
+            "Run omarchy update in a terminal to answer it. " + status
+        )
+    if outcome.get("already_running"):
+        return "Another Omarchy update was already running. " + status
+    if outcome.get("free_space"):
+        return "Omarchy's update needs at least 10 GiB free on /. " + status
+    if code in SIGNAL_EXITS:
+        return f"omarchy update was {SIGNAL_EXITS[code]} before it finished. " + status
+    return status
 
 
 def _install(
@@ -607,8 +743,8 @@ def _install(
     if _cancel_requested():
         return _cancelled_before_install(state)
 
-    # "preparing" lasts through the backup and the snapshot. Nothing in it
-    # touches pacman, so an interrupt here needs no pacman recovery.
+    # "preparing" lasts through the backup. Nothing in it touches pacman, so an
+    # interrupt here needs no pacman recovery.
     _set(
         state,
         phase="preparing",
@@ -617,17 +753,32 @@ def _install(
         detail="Preparing the update. You can still cancel.",
     )
 
-    if cfg["backup"]["require_snapshot"]:
-        plan = snapshot.detect_strategy()
-    else:
-        plan = {"strategy": "skipped", "ok": True, "detail": "Snapshots are turned off (backup.require_snapshot = false)."}
-    state["snapshot_strategy"] = plan["strategy"]
-    state["snapshot_detail"] = plan["detail"]
-    # True only once a pre-update snapshot is known to exist (or a verified
-    # snap-pac hook will take one), so rollback is never claimed without one.
-    state["snapshot_taken"] = False
-    if not plan["ok"]:
-        return _snapshot_stopped(cfg, state, plan["detail"], runner)
+    plan = snapshot.snapshot_plan()
+    require = bool(cfg["backup"]["require_snapshot"])
+    state.update(
+        snapshot_strategy=plan["strategy"] if plan["configured"] or require else "skipped",
+        snapshot_configured=plan["configured"],
+        snapshot_detail=plan["detail"],
+        # Set only once a new snapshot is seen, so rollback is never claimed without one.
+        snapshot_taken=False,
+        snapshot_number=None,
+        snapshot_status="",
+        snapshot_source="",
+        snapshot_boot_entry_missing=False,
+        update_exit_code=None,
+        packages_changed=None,
+        failure_reason="",
+        update_warnings=[],
+    )
+    if not plan["configured"]:
+        if require:
+            return _snapshot_stopped(
+                cfg,
+                state,
+                plan["detail"] + " Or set backup.require_snapshot = false to update without one.",
+                runner,
+            )
+        print("Warning: " + plan["detail"])
 
     baseline = health.snapshot_baseline(cfg, runner)
     ensure_private_dir(state_dir())
@@ -646,6 +797,7 @@ def _install(
             color="orange",
             label="Stopped",
             detail=detail,
+            approved_at="",
             retry_needed=False,
         )
     state["backup_id"] = backup_id
@@ -661,28 +813,42 @@ def _install(
     if _cancel_requested():
         return _cancelled_before_install(state)
 
-    # Omarchy's own snapshot attempt does not stop its update when it fails,
-    # so only a verified snap-pac hook can stand in for this one.
-    if plan["strategy"] == "osu-managed":
-        if dry_run:
-            print("dry-run: would run:", " ".join(snapshot.CREATE_ARGV))
-        else:
-            print("Taking a system snapshot first. Type your password if asked.")
-            ok, detail = snapshot.create_snapshot()
-            append_history({"event": "snapshot", "ok": ok, "detail": detail})
-            if not ok:
-                return _snapshot_stopped(cfg, state, detail, runner)
-            state["snapshot_detail"] = detail
-            state["snapshot_taken"] = True
-    elif plan["strategy"] == "pacman-hook" and not dry_run:
-        # The verified hook aborts the transaction when its snapshot fails.
-        state["snapshot_taken"] = True
+    # A post published during the backup must still stop the update before
+    # omarchy update starts.
+    blocking_news = _late_news_refresh(state)
+    if blocking_news:
+        return _news_stopped(cfg, state, blocking_news)
 
-    # Last chance to cancel, on every snapshot path, before the install phase
-    # is saved and omarchy update starts.
+    # Last chance to cancel, after the news fetch, before the install phase is
+    # saved and omarchy update starts.
     if _cancel_requested():
         return _cancelled_before_install(state)
 
+    # Preflight ran before the backup and the news fetch. Another update that
+    # took the lock since then must stop this one before it starts, so its
+    # package changes and snapshot are never read as this run's.
+    lock = preflight.check_update_lock()
+    if lock["blocking"]:
+        detail = f"Stopped before omarchy update started: {lock['detail']}. Nothing was installed."
+        notify.send(cfg, "Update stopped", detail, event="install_failed", runner=runner)
+        append_history({"event": "install_failed", "code": None, "reason": lock["detail"], "packages_changed": False})
+        print(detail)
+        progress.set_idle(str(cfg.get("mode") or "notify"))
+        return _set(
+            state,
+            phase="failed",
+            color="orange",
+            label="Stopped",
+            detail=detail,
+            approved_at="",
+            last_result="install_failed",
+            packages_changed=False,
+            retry_needed=False,
+        )
+
+    snapshots_before = {} if dry_run else snapshot.newest_snapshots(runner)
+    transcript_before = updatelog.mark(updatelog.OMARCHY_UPDATE_LOG)
+    pacman_before = updatelog.mark(updatelog.PACMAN_LOG)
     _set(
         state,
         phase="installing",
@@ -697,15 +863,102 @@ def _install(
     if dry_run:
         print("dry-run: would run:", " ".join(argv))
         code = 0
+        outcome = updatelog.analyze("", "")
     else:
+        if plan["configured"]:
+            print("Omarchy takes a snapshot first.")
         print("Starting Omarchy's update. Type your password if asked. This updater never stores it.")
         # No timeout: never kill an update that has already started.
         package_names = [str(line).split()[0] for line in (state.get("packages") or []) if str(line).strip()]
         progress.start_activity("installing", "Installing", package_names)
-        code = run_passthrough(argv, on_line=progress.feed_line)
+        terminal = updatelog.TerminalTail()
+
+        def on_line(line: str) -> None:
+            terminal.feed(line)
+            progress.feed_line(line)
+
+        code = run_passthrough(argv, env=omarchy_update_env(), on_line=on_line)
         progress.finish_activity(
             ok=code == 0,
             detail="Omarchy update finished." if code == 0 else f"omarchy update exited with status {code}.",
+        )
+        outcome = updatelog.analyze(
+            updatelog.read_since(updatelog.OMARCHY_UPDATE_LOG, transcript_before, owner=os.getuid(), truncated=True),
+            updatelog.read_since(updatelog.PACMAN_LOG, pacman_before),
+            terminal.text(),
+        )
+        if code != 0 and outcome.get("already_running") and not outcome.get("boot_unverified"):
+            # This run never got the lock, so any pacman.log change belongs to
+            # the other, still running update: never health-check or claim it.
+            outcome["packages_changed"] = False
+            # A snapshot taken now is the other update's, never this run's.
+            verdict = {
+                "status": "not_taken",
+                "taken": False,
+                "number": None,
+                "source": "",
+                "detail": "Another Omarchy update held the lock, so this run took no snapshot.",
+            }
+        else:
+            verdict = snapshot.verify_taken(
+                snapshots_before,
+                snapshot.newest_snapshots(runner),
+                outcome,
+                configured=plan["configured"],
+            )
+        state.update(
+            snapshot_taken=verdict["taken"],
+            snapshot_number=verdict["number"],
+            snapshot_status=verdict["status"],
+            snapshot_source=verdict["source"],
+            snapshot_detail=verdict["detail"],
+            snapshot_boot_entry_missing=bool(outcome.get("snapshot_boot_entry_failed")),
+        )
+        append_history({"event": "snapshot", **verdict})
+
+    # Stopped before any package changed (refused the lock, interrupted at the
+    # password prompt): no snapshot was due, so none is reported missing.
+    # Unverified boot files are never "nothing was installed": they go on to
+    # the health checks, the rollback note, and clearing the reboot prompt.
+    stopped_early = code != 0 and outcome["packages_changed"] is False and not outcome.get("boot_unverified")
+    if not dry_run and plan["configured"] and state.get("snapshot_status") != "taken" and not stopped_early:
+        # Configured Snapper yet no snapshot seen: never a clean success.
+        outcome["warnings"].insert(0, str(state.get("snapshot_detail") or ""))
+    reason = failure_reason(code, outcome) if code != 0 else ""
+    state.update(
+        update_exit_code=code,
+        packages_changed=outcome["packages_changed"],
+        failure_reason=reason,
+        update_warnings=list(outcome["warnings"]),
+    )
+
+    if stopped_early:
+        # pacman.log shows this run changed no package, so nothing was installed.
+        detail = f"{reason} Nothing was installed."
+        notify.send(cfg, "Update failed", detail, event="install_failed", runner=runner)
+        append_history({"event": "install_failed", "code": code, "reason": reason, "packages_changed": False})
+        print(detail)
+        state.pop("category_error", None)
+        progress.set_idle(str(cfg.get("mode") or "notify"))
+        return _set(
+            state,
+            phase="failed",
+            color="orange",
+            label="Package conflict" if outcome.get("conflict") else "Failed",
+            detail=detail,
+            approved_at="",
+            last_result="install_failed",
+        )
+    if code != 0:
+        # Packages changed (or pacman.log could not be read), so the system
+        # may be half-updated: check its health and point at the rollback.
+        append_history(
+            {
+                "event": "install_failed",
+                "code": code,
+                "reason": reason,
+                "packages_changed": outcome["packages_changed"],
+            }
         )
 
     category_error = ""
@@ -714,20 +967,22 @@ def _install(
         if not ok:
             category_error = category_detail
 
-    if code != 0:
-        detail = f"omarchy update exited with status {code}."
-        notify.send(cfg, "Update failed", detail, event="install_failed", runner=runner)
-        append_history({"event": "install_failed", "code": code})
-        state.pop("category_error", None)
-        progress.set_idle(str(cfg.get("mode") or "notify"))
-        return _set(state, phase="failed", color="orange", label="Failed", detail=detail)
-
-    updated = list(state.get("packages") or [])
-    if cfg["categories"].get("aur"):
-        # omarchy update installs AUR packages too; an AUR kernel or driver needs a restart as well.
-        updated.extend(str(line) for line in (state.get("categories") or {}).get("aur") or [])
+    if code == 0:
+        updated = list(state.get("packages") or [])
+        if cfg["categories"].get("aur"):
+            # omarchy update installs AUR packages too; an AUR kernel or driver needs a restart as well.
+            updated.extend(str(line) for line in (state.get("categories") or {}).get("aur") or [])
+    else:
+        # Only what pacman.log shows changed, never the planned list.
+        updated = [change.split(" ", 1)[1] for change in outcome["package_changes"]]
     if not dry_run:
-        _advance_news_cutoff(state, _news_since(state))
+        if code == 0:
+            _advance_news_cutoff(state, _news_since(state))
+        else:
+            # A failed update reads no news forward. A state saved before the
+            # cutoff existed falls back to last_update_at, so pin that cutoff
+            # before last_update_at moves past posts nobody has read.
+            state.setdefault("arch_news_cutoff_at", state.get("last_update_at") or "")
         state["last_update_at"] = iso()
     _set(state, phase="health", color="orange", label="Checking health", detail="Running health checks.")
     results = health.run_checks(cfg, baseline=baseline, runner=runner)
@@ -736,42 +991,73 @@ def _install(
         results,
         updated=updated,
         pacnew_before=list(baseline.get("pacnew_files") or []),
+        runner=runner,
     )
+    if outcome.get("boot_unverified"):
+        # Like omarchy update, never invite a reboot into unverified boot files.
+        report["reboot_needed"] = False
+        report["reboot_detail"] = "do not reboot until omarchy update completes"
     state.update(report)
-    state["pending_items"] = []
+    if code == 0:
+        state["pending_items"] = []
     after_notes = _after_update_notes(report)
     failed = [item for item in results if not item.get("ok")]
     append_history({"event": "health", "failed": [item["name"] for item in failed]})
+    if outcome["warnings"]:
+        append_history({"event": "update_warnings", "warnings": list(outcome["warnings"])})
     state.pop("category_error", None)
-    if category_error or failed:
+    if code != 0 or category_error or failed:
         parts = []
+        if code != 0:
+            parts.append(reason)
+            if outcome["packages_changed"] is None:
+                parts.append("pacman.log could not be read, so packages may have changed.")
+            else:
+                parts.append(f"{outcome['change_count']} package change(s) were already applied.")
         if category_error:
             parts.append(category_error)
         if failed:
             parts.append("Health checks failed: " + ", ".join(item["name"] for item in failed))
+        elif code != 0:
+            parts.append("Health checks passed.")
+        # Drop the boot warning only when the reason itself already says not to reboot.
+        parts.extend(
+            line
+            for line in outcome["warnings"]
+            if not (code != 0 and BOOT_DO_NOT_REBOOT in reason and "verify the boot files" in line)
+        )
         detail = " ".join(parts)
         event = "health_failed" if failed else "install_failed"
         notify.send(cfg, "Update needs attention", detail, event=event, runner=runner)
         print(detail)
-        if state.get("snapshot_taken"):
-            print(snapshot.rollback_instructions())
-            rollback_note = "Rollback is available from the Limine boot menu snapshot; see: omarchy-safe-update rollback."
-        else:
-            rollback_note = (
-                "No pre-update snapshot was taken, so no snapshot rollback is available. "
-                "Restore ~/.config with: omarchy-safe-update restore-config"
-            )
-            print(rollback_note)
+        rollback_note = _print_rollback(state)
         progress.set_idle(str(cfg.get("mode") or "notify"))
+        if code != 0:
+            last_result = "install_failed"
+        elif failed:
+            last_result = "health_failed"
+        else:
+            last_result = "category_failed"
         return _set(
             state,
             phase="failed",
             color="orange",
-            label="Needs attention",
+            label="Package conflict" if outcome.get("conflict") else "Needs attention",
             detail=" ".join([detail, rollback_note, *after_notes]),
-            last_result="health_failed" if failed else "category_failed",
+            approved_at="",
+            last_result=last_result,
         )
-    notify.send(cfg, "Update finished", "Health checks passed.", event="done", runner=runner)
+    warned = bool(outcome["warnings"])
+    if warned:
+        for line in outcome["warnings"]:
+            print("Warning: " + line)
+    notify.send(
+        cfg,
+        "Update finished with warnings" if warned else "Update finished",
+        " ".join(outcome["warnings"]) if warned else "Health checks passed.",
+        event="done",
+        runner=runner,
+    )
     _clear_cancel_flag()
     firmware_pending = int(state.get("firmware_pending") or 0)
     leftover = _kept_notices(state, cfg)
@@ -780,53 +1066,62 @@ def _install(
         notice_bits.append(_held_note(len(leftover["plugins"]), "plugin"))
     if leftover.get("themes"):
         notice_bits.append(_held_note(len(leftover["themes"]), "theme"))
-    if firmware_pending:
-        detail = (
-            "The last update finished and health checks passed. "
-            f"{firmware_pending} firmware update(s) still need: omarchy update firmware"
-        )
-        if notice_bits:
-            detail = detail + " " + " ".join(notice_bits)
-        detail = " ".join([detail, *after_notes])
-        progress.set_idle(str(cfg.get("mode") or "notify"))
-        return _set(
-            state,
-            phase="idle",
-            color="gray",
-            label="Notices",
-            detail=detail,
-            packages=[],
-            categories=_kept_notices(state, cfg),
-            pending_count=0,
-            approved_at="",
-            last_result="ok",
-            waiting_for=[],
-            retry_needed=False,
-        )
-    progress.set_idle(str(cfg.get("mode") or "notify"))
     detail = "The last update finished and health checks passed."
+    if warned:
+        detail = "The last update finished with warnings. Health checks passed. " + " ".join(outcome["warnings"])
+    if firmware_pending:
+        detail += f" {firmware_pending} firmware update(s) still need: {FIRMWARE_COMMAND}"
     if notice_bits:
         detail = detail + " " + " ".join(notice_bits)
     detail = " ".join([detail, *after_notes])
+    if warned:
+        label = "Finished with warnings"
+    elif notice_bits or firmware_pending:
+        label = "Notices"
+    else:
+        label = "No updates"
+    progress.set_idle(str(cfg.get("mode") or "notify"))
     return _set(
         state,
         phase="idle",
-        color="gray",
-        label="Notices" if notice_bits else "No updates",
+        color="orange" if warned else "gray",
+        label=label,
         detail=detail,
         packages=[],
         categories=leftover,
         pending_count=0,
         approved_at="",
-        last_result="ok",
+        last_result="warnings" if warned else "ok",
         waiting_for=[],
         retry_needed=False,
     )
 
 
+def _print_rollback(state: dict[str, Any]) -> str:
+    """Print the rollback steps that match what is known about the snapshot; return a one-line note."""
+    number = state.get("snapshot_number") or None
+    status = state.get("snapshot_status")
+    if state.get("snapshot_taken"):
+        print(snapshot.rollback_instructions(number))
+        if state.get("snapshot_boot_entry_missing"):
+            print("Its systemd-boot entry could not be built, so omarchy snapshot boot may not find it.")
+        return snapshot.rollback_note(number)
+    if status == "unknown":
+        print("This app could not confirm whether Omarchy took a snapshot before the update.")
+        print(snapshot.rollback_instructions())
+        return "A pre-update snapshot could not be confirmed. " + snapshot.rollback_note()
+    note = (
+        "No pre-update snapshot was taken, so no snapshot rollback is available. "
+        "Restore ~/.config with: omarchy-safe-update restore-config"
+    )
+    print(note)
+    return note
+
+
 def _snapshot_stopped(cfg: dict[str, Any], state: dict[str, Any], detail: str, runner: Runner) -> dict[str, Any]:
-    """A snapshot that cannot be verified or taken stops the update before it starts."""
+    """Snapper not set up while backup.require_snapshot is on stops the update before it starts."""
     detail = f"{detail} Nothing was installed."
+    print(detail)
     notify.send(cfg, "Update stopped", detail, event="snapshot_missing", runner=runner)
     progress.set_idle(str(cfg.get("mode") or "notify"))
     return _set(
@@ -836,6 +1131,25 @@ def _snapshot_stopped(cfg: dict[str, Any], state: dict[str, Any], detail: str, r
         label="Stopped",
         detail=detail,
         approved_at="",
+        retry_needed=False,
+    )
+
+
+def _news_stopped(cfg: dict[str, Any], state: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Blocking Arch news found right before install stops the update before it starts."""
+    message = _news_block_message(items)
+    print(message)
+    _print_news_items(items)
+    progress.set_idle(str(cfg.get("mode") or "notify"))
+    pending = int(state.get("pending_count") or 0) > 0
+    return _set(
+        state,
+        phase="ready" if pending else "idle",
+        color="orange",
+        label="Updates ready" if pending else "Notices",
+        detail=f"{message} Nothing was installed.",
+        approved_at="",
+        waiting_for=[],
         retry_needed=False,
     )
 
@@ -902,6 +1216,10 @@ def recover(*, runner: Runner = run) -> tuple[int, dict[str, Any]]:
                     waiting_for=[],
                     retry_needed=False,
                     last_result="interrupted",
+                    update_warnings=[],
+                    failure_reason="",
+                    update_exit_code=None,
+                    packages_changed=None,
                 )
                 print("Reset this app's update state.")
             else:
@@ -1032,7 +1350,7 @@ def _run_separate_category_updates(cfg: dict[str, Any], *, dry_run: bool) -> tup
     if cats.get("themes") and which("omarchy"):
         commands.append(["omarchy", "theme", "update"])
     if cats.get("firmware") or cfg.get("firmware_pending"):
-        print("Firmware updates stay a separate Omarchy step. Run: omarchy update firmware")
+        print(f"Firmware updates stay a separate Omarchy step. Run: {FIRMWARE_COMMAND}")
     for argv in commands:
         if dry_run:
             print("dry-run: would run:", " ".join(argv))

@@ -16,7 +16,7 @@ PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 PGREP = "/usr/bin/pgrep"
 # Phases in which pacman may have touched the system. Seeing one on the next
 # run means the process that set it is gone. "preparing" is not one of them:
-# it covers the backup and the snapshot prompt, before omarchy update starts.
+# it covers the backup, before omarchy update starts.
 UPDATE_PHASES = frozenset({"installing", "health"})
 
 
@@ -71,7 +71,9 @@ def detect(state: dict[str, Any], runner: Runner = run, *, update_running: bool 
         steps.append(f"Remove the stale lock yourself: {manual_lock_removal()}")
     if stuck or lock["stale_lock"]:
         steps.append(
-            "If the system misbehaves, reboot and pick the pre-update snapshot from the Limine boot menu."
+            "If the system misbehaves, roll back to Omarchy's pre-update snapshot: "
+            "pick it from the Limine boot menu, or on systemd-boot run omarchy snapshot boot <N>. "
+            "Full steps: omarchy-safe-update rollback"
         )
         steps.append("Reset this app's state with: omarchy-safe-update recover")
     detected = bool(stuck) or lock["stale_lock"]
