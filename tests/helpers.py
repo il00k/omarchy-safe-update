@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import platform
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 
 class TempHome:
@@ -30,7 +32,19 @@ class TempHome:
             "OSU_METERED": "0",
             "OSU_POWER_SUPPLY_DIR": str(self.root / "power"),
             "OSU_DISK_PATH": str(self.root),
+            # Host-independent defaults for the safety gates. Tests that need
+            # a lock, a snapper config, or a pacnew file create them here.
+            "OSU_PACMAN_LOCK": str(self.root / "db.lck"),
+            "OSU_ETC_DIR": str(self.root / "etc"),
+            "OSU_SNAPPER_CONFIG_DIR": str(self.root / "snapper-configs"),
+            "OSU_ALPM_HOOK_DIRS": str(self.root / "alpm-hooks"),
+            "OSU_MODULES_DIR": str(self.root / "modules"),
         }
+        (self.root / "etc").mkdir()
+        (self.root / "modules" / platform.release()).mkdir(parents=True)
+        # The temp folder may sit on a small tmpfs; disk tests patch this lower.
+        self._disk = mock.patch("osu.conditions.disk_free_gb", return_value=500.0)
+        self._disk.start()
         power = self.root / "power"
         power.mkdir()
         mains = power / "AC"
@@ -43,6 +57,7 @@ class TempHome:
         return self
 
     def __exit__(self, *args: object) -> None:
+        self._disk.stop()
         for key, value in self._old.items():
             if value is None:
                 os.environ.pop(key, None)

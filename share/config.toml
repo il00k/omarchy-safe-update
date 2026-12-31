@@ -47,6 +47,9 @@ require_snapshot = true
 network = true
 display = true
 shell = true
+# Read-only: PipeWire is up, and no systemd unit newly failed after the update.
+audio = true
+failed_units = true
 retry_seconds = 120
 checks = []
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from osu import __version__, backup, flow, helper, snapshot, timer
 from osu.config import ConfigError, load
 from osu.paths import config_file
-from osu.state import load_state, public_status
+from osu.state import load_state, lock_held, public_status
 
 
 def _cfg():
@@ -24,8 +24,12 @@ def _cfg():
 def cmd_status(args: argparse.Namespace) -> int:
     from osu.accessibility import bar_text, settings, tone_for
 
+    from osu import recovery
+
     state = load_state()
     status = public_status(state)
+    # Read-only: status never writes state, so look again for leftovers now.
+    status["recovery"] = recovery.detect(state, update_running=lock_held())
     try:
         look = settings(load())
     except Exception:
@@ -70,6 +74,10 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(status["detail"])
     if status.get("waiting_for"):
         print("Waiting for: " + "; ".join(status["waiting_for"]))
+    if status["recovery"]["detected"]:
+        print(status["recovery"]["summary"])
+        for step in status["recovery"]["steps"]:
+            print(f"  {step}")
     return 0
 
 
@@ -88,6 +96,16 @@ def cmd_check(args: argparse.Namespace) -> int:
 def cmd_approve(args: argparse.Namespace) -> int:
     state = flow.approve(_cfg(), assume_yes=args.yes, dry_run=args.dry_run)
     return 0 if state.get("phase") != "failed" else 1
+
+
+def cmd_recover(_args: argparse.Namespace) -> int:
+    code, _state = flow.recover()
+    return code
+
+
+def cmd_ack_news(args: argparse.Namespace) -> int:
+    code, _state = flow.acknowledge_news(assume_yes=args.yes)
+    return code
 
 
 def cmd_cancel(_args: argparse.Namespace) -> int:
@@ -290,6 +308,13 @@ def build_parser() -> argparse.ArgumentParser:
     approve.add_argument("--yes", action="store_true", help="skip the typed confirmation")
     approve.add_argument("--dry-run", action="store_true")
     approve.set_defaults(func=cmd_approve)
+
+    recover = sub.add_parser("recover", help="explain and reset an interrupted update")
+    recover.set_defaults(func=cmd_recover)
+
+    ack_news = sub.add_parser("ack-news", help="acknowledge Arch news that needs manual intervention")
+    ack_news.add_argument("--yes", action="store_true", help="skip the typed confirmation")
+    ack_news.set_defaults(func=cmd_ack_news)
 
     cancel = sub.add_parser("cancel", help="cancel before installation starts")
     cancel.set_defaults(func=cmd_cancel)

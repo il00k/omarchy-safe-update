@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import platform
 import socket
 import time
+from pathlib import Path
 from typing import Any, Callable
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from osu.risk import needs_reboot
 from osu.runner import Result, run, which
 from osu.validate import valid_http_url, valid_name, valid_port
 
@@ -33,7 +37,7 @@ def check_display(runner: Runner = run) -> tuple[bool, str]:
         if result.ok and result.stdout.strip():
             return True, "display is working"
         return False, "Hyprland did not report a display"
-    display = __import__("os").environ.get("WAYLAND_DISPLAY") or __import__("os").environ.get("DISPLAY")
+    display = os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")
     if display:
         return True, "a display session is present"
     return False, "no display session was found"
@@ -92,8 +96,109 @@ def check_url(url: str) -> tuple[bool, str]:
         return False, f"{url} did not respond ({exc})"
 
 
-def snapshot_baseline(cfg: dict[str, Any], runner: Runner = run) -> dict[str, bool]:
-    baseline: dict[str, bool] = {}
+MAX_PACNEW = 200
+
+
+def failed_units(runner: Runner = run) -> list[str]:
+    """Failed system and user units, as `user:name` for user units."""
+    found: list[str] = []
+    for prefix, argv in (
+        ("", ["systemctl", "--failed", "--no-legend", "--plain"]),
+        ("user:", ["systemctl", "--user", "--failed", "--no-legend", "--plain"]),
+    ):
+        result = runner(argv, timeout=8)
+        if not result.ok:
+            continue
+        for line in result.stdout.splitlines():
+            parts = line.replace("●", " ").replace("*", " ").split()
+            if parts and valid_name(parts[0]):
+                found.append(prefix + parts[0])
+    return found
+
+
+def check_failed_units(before: list[str] | None, runner: Runner = run) -> tuple[bool, str, list[str]]:
+    units = failed_units(runner)
+    new = [unit for unit in units if before is None or unit not in before]
+    if not units:
+        return True, "no failed systemd units", units
+    if not new:
+        return True, f"{len(units)} unit(s) were already failed before the update: {', '.join(units[:5])}", units
+    return False, f"{len(new)} unit(s) failed: {', '.join(new[:5])}", units
+
+
+def check_audio(runner: Runner = run) -> tuple[bool, str]:
+    for unit in ("pipewire", "wireplumber"):
+        result = runner(["systemctl", "--user", "is-active", unit], timeout=8)
+        if result.stdout.strip() != "active":
+            break
+    else:
+        return True, "PipeWire and WirePlumber are running"
+    if which("wpctl"):
+        result = runner(["wpctl", "status"], timeout=8)
+        if result.ok:
+            return True, "wpctl reports the audio server is up"
+    if which("pactl"):
+        result = runner(["pactl", "info"], timeout=8)
+        if result.ok:
+            return True, "pactl reports the audio server is up"
+    return False, "the audio server (PipeWire) is not running"
+
+
+def etc_dir() -> Path:
+    return Path(os.environ.get("OSU_ETC_DIR") or "/etc")
+
+
+def pacnew_files(root: Path | None = None) -> list[str]:
+    """Read-only scan for .pacnew and .pacsave files. Unreadable folders are skipped."""
+    found: list[str] = []
+    for folder, dirs, files in os.walk(root or etc_dir(), onerror=lambda _exc: None, followlinks=False):
+        dirs.sort()
+        for name in sorted(files):
+            if name.endswith((".pacnew", ".pacsave")):
+                found.append(os.path.join(folder, name))
+                if len(found) >= MAX_PACNEW:
+                    return found
+    return found
+
+
+def modules_dir() -> Path:
+    return Path(os.environ.get("OSU_MODULES_DIR") or "/usr/lib/modules")
+
+
+def reboot_needed(updated: list[str], kernel: str | None = None) -> tuple[bool, str]:
+    running = kernel or platform.release()
+    if not (modules_dir() / running).is_dir():
+        return True, f"the running kernel {running} is no longer installed"
+    if needs_reboot(updated):
+        return True, "the kernel, firmware, or core libraries changed"
+    return False, "no restart needed"
+
+
+def post_update_report(
+    results: list[dict[str, Any]],
+    *,
+    updated: list[str],
+    pacnew_before: list[str],
+) -> dict[str, Any]:
+    reboot, reboot_detail = reboot_needed(updated)
+    found = pacnew_files()
+    failed = next((item["units"] for item in results if item["name"] == "failed_units"), [])
+    return {
+        "health_results": results,
+        "failed_units": failed,
+        "reboot_needed": reboot,
+        "reboot_detail": reboot_detail,
+        "pacnew_files": found,
+        "new_pacnew_files": [path for path in found if path not in pacnew_before],
+    }
+
+
+def snapshot_baseline(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
+    baseline: dict[str, Any] = {"pacnew_files": pacnew_files()}
+    if cfg["health"].get("failed_units"):
+        baseline["failed_units"] = failed_units(runner)
+    if cfg["health"].get("audio"):
+        baseline["audio"], _ = check_audio(runner)
     for item in cfg["health"]["checks"]:
         key = f"{item['type']}:{item.get('name')}"
         if item["type"] == "service":
@@ -109,7 +214,7 @@ def snapshot_baseline(cfg: dict[str, Any], runner: Runner = run) -> dict[str, bo
 def run_checks(
     cfg: dict[str, Any],
     *,
-    baseline: dict[str, bool] | None = None,
+    baseline: dict[str, Any] | None = None,
     runner: Runner = run,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> list[dict[str, Any]]:
@@ -127,7 +232,7 @@ def run_checks(
 def _once(
     cfg: dict[str, Any],
     *,
-    baseline: dict[str, bool] | None,
+    baseline: dict[str, Any] | None,
     runner: Runner,
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
@@ -141,6 +246,16 @@ def _once(
     if health.get("shell"):
         ok, detail = check_shell(runner)
         results.append({"name": "shell", "ok": ok, "detail": detail})
+    if health.get("audio"):
+        ok, detail = check_audio(runner)
+        skipped = not ok and baseline is not None and baseline.get("audio") is False
+        if skipped:
+            detail = f"{detail}; it was already down before the update"
+        results.append({"name": "audio", "ok": ok or skipped, "detail": detail, "skipped": skipped})
+    if health.get("failed_units"):
+        before = None if baseline is None else baseline.get("failed_units")
+        ok, detail, units = check_failed_units(before, runner)
+        results.append({"name": "failed_units", "ok": ok, "detail": detail, "units": units})
     for item in health.get("checks") or []:
         key = f"{item['type']}:{item.get('name')}"
         if item["type"] == "service":

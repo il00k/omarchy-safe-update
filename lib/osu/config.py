@@ -61,6 +61,8 @@ DEFAULTS: dict[str, Any] = {
         "network": True,
         "display": True,
         "shell": True,
+        "audio": True,
+        "failed_units": True,
         "retry_seconds": 120,
         "checks": [],
     },
@@ -182,6 +184,8 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     health["network"] = _as_bool(health.get("network", True), "health.network")
     health["display"] = _as_bool(health.get("display", True), "health.display")
     health["shell"] = _as_bool(health.get("shell", True), "health.shell")
+    health["audio"] = _as_bool(health.get("audio", True), "health.audio")
+    health["failed_units"] = _as_bool(health.get("failed_units", True), "health.failed_units")
     health["retry_seconds"] = _as_int(
         health.get("retry_seconds", 120), "health.retry_seconds", 0, 600
     )

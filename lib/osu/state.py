@@ -80,8 +80,45 @@ def default_state() -> dict[str, Any]:
         "news": [],
         "seen_news": [],
         "cancel_requested": False,
+        "pending_items": [],
+        "reboot_needed": False,
+        "recovery": {"detected": False},
+        "snapshot_strategy": "",
+        "snapshot_detail": "",
+        "arch_news_items": [],
+        "arch_news_blocking": False,
+        "arch_news_acknowledged_ids": [],
+        "arch_news_offline": False,
+        "arch_news_warning": "",
+        "preflight": [],
+        "preflight_ok": True,
+        "health_results": [],
+        "failed_units": [],
+        "pacnew_files": [],
+        "last_update_at": "",
         "updated_at": iso(),
     }
+
+
+# Fields copied as-is from state into status.json for the bar and the window.
+PUBLIC_EXTRAS = (
+    "pending_items",
+    "reboot_needed",
+    "recovery",
+    "snapshot_strategy",
+    "snapshot_detail",
+    "arch_news_items",
+    "arch_news_blocking",
+    "arch_news_acknowledged_ids",
+    "arch_news_offline",
+    "arch_news_warning",
+    "preflight",
+    "preflight_ok",
+    "health_results",
+    "failed_units",
+    "pacnew_files",
+    "last_update_at",
+)
 
 
 def state_path() -> Path:
@@ -106,7 +143,9 @@ def save_state(state: dict[str, Any]) -> None:
 
 
 def public_status(state: dict[str, Any]) -> dict[str, Any]:
-    return {
+    defaults = default_state()
+    extras = {key: state.get(key, defaults[key]) for key in PUBLIC_EXTRAS}
+    return extras | {
         "schema": 1,
         "phase": state.get("phase", "idle"),
         "color": state.get("color", "gray"),
@@ -148,6 +187,21 @@ def append_history(event: dict[str, Any], keep_days: int = 90) -> None:
         return
     path.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
     os.chmod(path, 0o600)
+
+
+def lock_held() -> bool:
+    """True when another process holds this app's lock, e.g. an update in progress."""
+    ensure_private_dir(state_dir())
+    fd = os.open(lock_file(), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
 
 
 @contextmanager

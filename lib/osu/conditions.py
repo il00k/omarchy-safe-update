@@ -62,7 +62,7 @@ def on_battery(sys_root: Path | None = None) -> bool:
 
 
 def battery_percent(sys_root: Path | None = None) -> int | None:
-    root = sys_root or Path("/sys/class/power_supply")
+    root = sys_root or Path(os.environ.get("OSU_POWER_SUPPLY_DIR", "/sys/class/power_supply"))
     if not root.is_dir():
         return None
     values = []
@@ -170,14 +170,9 @@ def evaluate_wait(
     *,
     runner: Runner = run,
     sys_root: Path | None = None,
-    disk_path: str = "/",
 ) -> list[str]:
     """Return human-readable reasons the install must wait. Empty means go."""
     reasons: list[str] = []
-    min_free = float(cfg["disk"]["min_free_gb"])
-    if disk_free_gb(disk_path) < min_free:
-        reasons.append(f"disk space is under {int(min_free)} GB")
-
     wait = cfg["wait"]
     if not wait.get("enabled", True):
         return reasons
