@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 from pathlib import Path
 from typing import Any, Callable
 
@@ -10,19 +11,30 @@ from osu.runner import Result, run
 
 Runner = Callable[..., Result]
 
-DEFAULT_PACMAN_LOCK = "/var/lib/pacman/db.lck"
-# Phases this app holds its own lock through. Seeing one on the next run means
-# the process that set it is gone.
-UPDATE_PHASES = frozenset({"preparing", "installing", "health"})
+PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
+# Phases in which pacman may have touched the system. Seeing one on the next
+# run means the process that set it is gone. "preparing" is not one of them:
+# it covers the backup and the snapshot prompt, before omarchy update starts.
+UPDATE_PHASES = frozenset({"installing", "health"})
 
 
 def pacman_lock() -> Path:
-    return Path(os.environ.get("OSU_PACMAN_LOCK") or DEFAULT_PACMAN_LOCK)
+    return PACMAN_LOCK
 
 
 def pacman_running(runner: Runner = run) -> bool:
-    result = runner(["pgrep", "-x", "pacman"], timeout=5)
-    return result.returncode == 0 and bool(result.stdout.strip())
+    """True unless pgrep confirms no pacman runs. Fails closed: unknown counts as running."""
+    try:
+        result = runner(["pgrep", "-x", "pacman"], timeout=5)
+    except OSError:
+        return True
+    # pgrep exits 1 only when nothing matched. 2, 3, 124 (timeout), 127
+    # (missing) and every other status say nothing, so the lock is not stale.
+    return result.returncode != 1
+
+
+def manual_lock_removal() -> str:
+    return f"sudo rm -- {shlex.quote(str(pacman_lock()))}"
 
 
 def lock_status(runner: Runner = run) -> dict[str, bool]:
@@ -54,7 +66,7 @@ def detect(state: dict[str, Any], runner: Runner = run, *, update_running: bool 
         steps.append("Then check the package database with: pacman -Dk")
     if lock["stale_lock"]:
         summary_bits.append("A stale pacman lock is left over and no pacman is running.")
-        steps.append(f"Remove the stale lock yourself: sudo rm {pacman_lock()}")
+        steps.append(f"Remove the stale lock yourself: {manual_lock_removal()}")
     if stuck or lock["stale_lock"]:
         steps.append(
             "If the system misbehaves, reboot and pick the pre-update snapshot from the Limine boot menu."

@@ -126,7 +126,7 @@ end = "08:00"
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `keep` | `5` | How many `~/.config` backups to keep. Must be 1 to 30. |
-| `require_snapshot` | `true` | Stop the install if Omarchy snapshot support is missing. |
+| `require_snapshot` | `true` | Take a verified Snapper snapshot before the install (or rely on an active snap-pac hook), and stop if it cannot be taken. |
 
 Example:
 

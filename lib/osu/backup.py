@@ -19,7 +19,8 @@ def _safe_members(tar: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
         target = (dest / member.name).resolve()
         if not str(target).startswith(str(dest) + os.sep) and target != dest:
             raise OSError(f"refusing path traversal in backup: {member.name}")
-        if member.issym() or member.islnk():
+        # Regular files and folders only: no links, devices, or FIFOs.
+        if not (member.isfile() or member.isdir()):
             continue
         safe.append(member)
     return safe
@@ -32,13 +33,25 @@ def create_backup() -> tuple[str, Path]:
     config_root = xdg_config_home()
     if not config_root.is_dir():
         raise OSError(f"config folder is missing: {config_root}")
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(config_root, arcname="config", recursive=True)
-    os.chmod(archive, 0o600)
-    with tarfile.open(archive, "r:gz") as tar:
-        names = tar.getnames()
-    if "config" not in names and not any(name.startswith("config/") for name in names):
-        raise OSError("backup archive did not contain the config folder")
+    # Write to a private temp file in the backup folder, check it, then move it
+    # into place, so a symlink at the final name is replaced, never followed.
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{archive.name}.", dir=str(backup_dir()))
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            with tarfile.open(fileobj=handle, mode="w:gz") as tar:
+                tar.add(config_root, arcname="config", recursive=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        with tarfile.open(tmp_path, "r:gz") as tar:
+            names = tar.getnames()
+        if "config" not in names and not any(name.startswith("config/") for name in names):
+            raise OSError("backup archive did not contain the config folder")
+        os.replace(tmp_path, archive)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
     return stamp, archive
 
 

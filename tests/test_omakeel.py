@@ -48,7 +48,7 @@ class OmakeelDormantTests(unittest.TestCase):
             log = env.root / "update.log"
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            env.omarchy_update = mock
             os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
             Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)

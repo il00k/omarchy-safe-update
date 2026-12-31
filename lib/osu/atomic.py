@@ -26,7 +26,6 @@ def write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
             os.fsync(handle.fileno())
         os.chmod(tmp_path, mode)
         os.replace(tmp_path, path)
-        os.chmod(path, mode)
     except Exception:
         try:
             tmp_path.unlink(missing_ok=True)

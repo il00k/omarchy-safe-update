@@ -183,8 +183,6 @@ def check_orphans(runner: Runner = run) -> list[str]:
 
 
 def arch_news(last_update: datetime | None, acknowledged: set[str]) -> dict[str, Any]:
-    if os.environ.get("OSU_SKIP_NEWS") == "1":
-        return {"arch_news_items": [], "arch_news_blocking": False, "arch_news_offline": False, "arch_news_warning": ""}
     return news.gate(last_update=last_update, acknowledged=acknowledged)
 
 

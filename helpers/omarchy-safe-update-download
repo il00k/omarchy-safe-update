@@ -23,13 +23,22 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-dbdir=$(mktemp -d /run/omarchy-safe-update-db.XXXXXX)
-conf=$(mktemp /run/omarchy-safe-update-pacman.XXXXXX)
+# Register cleanup before the first mktemp, so a failure of the second one
+# cannot leave the first behind.
+dbdir=""
+conf=""
 cleanup() {
-    rm -rf "$dbdir"
-    rm -f "$conf"
+    if [ -n "$dbdir" ]; then
+        rm -rf -- "$dbdir"
+    fi
+    if [ -n "$conf" ]; then
+        rm -f -- "$conf"
+    fi
 }
 trap cleanup EXIT INT TERM HUP
+
+dbdir=$(mktemp -d /run/omarchy-safe-update-db.XXXXXX)
+conf=$(mktemp /run/omarchy-safe-update-pacman.XXXXXX)
 
 chmod 0700 "$dbdir"
 ln -s /var/lib/pacman/local "$dbdir/local"

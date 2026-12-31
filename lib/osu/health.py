@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from osu.risk import needs_reboot
 from osu.runner import Result, run, which
@@ -82,12 +82,26 @@ def check_port(host: str, port: int) -> tuple[bool, str]:
         sock.close()
 
 
+class UnsafeRedirect(URLError):
+    pass
+
+
+class _CheckedRedirect(HTTPRedirectHandler):
+    """Validate every redirect target before following it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if not valid_http_url(newurl):
+            raise UnsafeRedirect(f"refused redirect to an invalid URL ({code})")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def check_url(url: str) -> tuple[bool, str]:
     if not valid_http_url(url):
         return False, "invalid URL"
     request = Request(url, method="GET", headers={"User-Agent": "omarchy-safe-update/0.1"})
+    opener = build_opener(_CheckedRedirect())
     try:
-        with urlopen(request, timeout=8) as response:
+        with opener.open(request, timeout=8) as response:
             code = getattr(response, "status", 200)
             if 200 <= int(code) < 400:
                 return True, f"{url} responded"
@@ -99,16 +113,27 @@ def check_url(url: str) -> tuple[bool, str]:
 MAX_PACNEW = 200
 
 
+class UnitQueryError(Exception):
+    pass
+
+
 def failed_units(runner: Runner = run) -> list[str]:
-    """Failed system and user units, as `user:name` for user units."""
+    """Failed system and user units, as `user:name` for user units.
+
+    Raises UnitQueryError when systemctl cannot answer, so a broken query is
+    never mistaken for a healthy system.
+    """
     found: list[str] = []
     for prefix, argv in (
         ("", ["systemctl", "--failed", "--no-legend", "--plain"]),
         ("user:", ["systemctl", "--user", "--failed", "--no-legend", "--plain"]),
     ):
-        result = runner(argv, timeout=8)
+        try:
+            result = runner(argv, timeout=8)
+        except OSError as exc:
+            raise UnitQueryError(f"{' '.join(argv[:-3])} could not run ({exc})") from exc
         if not result.ok:
-            continue
+            raise UnitQueryError(f"{' '.join(argv[:-3])} exited with status {result.returncode}")
         for line in result.stdout.splitlines():
             parts = line.replace("●", " ").replace("*", " ").split()
             if parts and valid_name(parts[0]):
@@ -117,7 +142,10 @@ def failed_units(runner: Runner = run) -> list[str]:
 
 
 def check_failed_units(before: list[str] | None, runner: Runner = run) -> tuple[bool, str, list[str]]:
-    units = failed_units(runner)
+    try:
+        units = failed_units(runner)
+    except UnitQueryError as exc:
+        return False, f"failed units could not be checked: {exc}", []
     new = [unit for unit in units if before is None or unit not in before]
     if not units:
         return True, "no failed systemd units", units
@@ -196,7 +224,11 @@ def post_update_report(
 def snapshot_baseline(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
     baseline: dict[str, Any] = {"pacnew_files": pacnew_files()}
     if cfg["health"].get("failed_units"):
-        baseline["failed_units"] = failed_units(runner)
+        try:
+            baseline["failed_units"] = failed_units(runner)
+        except UnitQueryError:
+            # No usable baseline: every failed unit after the update counts as new.
+            baseline["failed_units"] = None
     if cfg["health"].get("audio"):
         baseline["audio"], _ = check_audio(runner)
     for item in cfg["health"]["checks"]:

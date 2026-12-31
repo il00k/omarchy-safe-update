@@ -29,7 +29,7 @@ def fake_runner(mapping):
         if key in mapping:
             code, out, err = mapping[key]
             return Result(list(argv), code, out, err)
-        if argv[:2] == ["sudo", "-n"]:
+        if argv[:2] in (["sudo", "-n"], ["/usr/bin/sudo", "-n"]):
             return Result(list(argv), 1, "", "a password is required")
         return Result(list(argv), 0, "", "")
 
@@ -61,9 +61,9 @@ class FlowTests(unittest.TestCase):
             script.chmod(0o755)
             os.environ["OSU_CHECKUPDATES"] = str(script)
             called = env.root / "downloaded"
-            os.environ["OSU_DOWNLOAD"] = str(env.root / "download")
-            Path(os.environ["OSU_DOWNLOAD"]).write_text(f"#!/bin/sh\ntouch {called}\n", encoding="utf-8")
-            Path(os.environ["OSU_DOWNLOAD"]).chmod(0o755)
+            env.download_cmd = env.root / "download"
+            env.download_cmd.write_text(f"#!/bin/sh\ntouch {called}\n", encoding="utf-8")
+            env.download_cmd.chmod(0o755)
             cfg = load()
             self.assertEqual(cfg["mode"], "notify")
             check_now(cfg, dry_run=False)
@@ -74,12 +74,21 @@ class FlowTests(unittest.TestCase):
             helper = env.root / "helper"
             helper.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             helper.chmod(0o755)
-            os.environ["OSU_DOWNLOAD_HELPER"] = str(helper)
+            from unittest.mock import patch
+
             from osu.download import download_system
 
-            ok, detail = download_system(["foo 1 -> 2"], runner=fake_runner({}), dry_run=False)
+            seen = []
+
+            def runner(argv, timeout=60, **_kwargs):
+                seen.append(list(argv))
+                return fake_runner({})(argv, timeout=timeout)
+
+            with patch("osu.helper.HELPER_PATH", helper), patch("osu.helper.trusted_helper", return_value=helper):
+                ok, detail = download_system(["foo 1 -> 2"], runner=runner, dry_run=False)
             self.assertFalse(ok)
             self.assertIn("sudo -n", detail)
+            self.assertEqual(seen, [["/usr/bin/sudo", "-n", str(helper)]])
 
     def test_approve_runs_mocked_omarchy_update(self) -> None:
         with TempHome() as env:
@@ -87,7 +96,7 @@ class FlowTests(unittest.TestCase):
             log = env.root / "update.log"
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            env.omarchy_update = mock
             os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
             Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
@@ -201,12 +210,11 @@ class FlowTests(unittest.TestCase):
             helper = env.root / "secret-helper-path"
             helper.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             helper.chmod(0o755)
-            os.environ["OSU_DOWNLOAD_HELPER"] = str(helper)
             from io import StringIO
             from unittest.mock import patch
 
             buf = StringIO()
-            with patch("sys.stdout", buf):
+            with patch("sys.stdout", buf), patch("osu.helper.trusted_helper", return_value=helper):
                 self.assertEqual(main(["helper", "status"]), 0)
             self.assertIn("installed", buf.getvalue())
             self.assertNotIn(str(helper), buf.getvalue())
@@ -250,7 +258,7 @@ class FlowTests(unittest.TestCase):
             log = env.root / "update.log"
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            env.omarchy_update = mock
             os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
             Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
@@ -272,7 +280,7 @@ class FlowTests(unittest.TestCase):
             log = env.root / "update.log"
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            env.omarchy_update = mock
             os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
             Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
@@ -295,7 +303,7 @@ class FlowTests(unittest.TestCase):
             log = env.root / "update.log"
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            env.omarchy_update = mock
             script = env.root / "checkupdates"
             script.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             script.chmod(0o755)
@@ -339,7 +347,7 @@ class FlowTests(unittest.TestCase):
             log = env.root / "update.log"
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            env.omarchy_update = mock
             os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
             Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
@@ -373,7 +381,6 @@ class FlowTests(unittest.TestCase):
             flatpak.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             flatpak.chmod(0o755)
             os.environ["PATH"] = f"{bindir}:{os.environ.get('PATH', '')}"
-            os.environ.pop("OSU_OMARCHY_UPDATE", None)
             os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
             Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
@@ -407,7 +414,7 @@ class FlowTests(unittest.TestCase):
             mock = env.root / "omarchy-update"
             mock.write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
             mock.chmod(0o755)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
+            env.omarchy_update = mock
             os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
             Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)

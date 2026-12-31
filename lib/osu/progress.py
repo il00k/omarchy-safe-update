@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from typing import Any
 
+from osu.atomic import write_json
 from osu.paths import ensure_private_dir, progress_file, state_dir
 
 STATES = {"queued", "pending", "downloading", "installing", "done", "failed"}
@@ -60,11 +60,7 @@ def load_progress(mode: str | None = None) -> dict[str, Any]:
 
 def save_progress(data: dict[str, Any]) -> dict[str, Any]:
     ensure_private_dir(state_dir())
-    path = progress_file()
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    tmp.chmod(0o600)
-    os.replace(tmp, path)
+    write_json(progress_file(), data)
     return data
 
 

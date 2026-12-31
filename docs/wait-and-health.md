@@ -26,7 +26,7 @@ If `wait.enabled` is `false`, battery, metered, fullscreen, idle, and process wa
 | Idle time | `0` (off) | If you set minutes, waits until the computer has been idle that long. |
 | Process list | empty | Waits while any listed process name is running. |
 
-When a wait is active, the bar turns orange and the label says **Waiting**. The detail line lists the reasons. The retry timer starts only then, and it stops again when nothing is waiting. A normal notify-only check does not keep a retry timer running.
+When a wait is active, the bar turns orange and the label says **Waiting**. The detail line lists the reasons. The retry timer starts only then, and it stops again when nothing is waiting. A normal notify-only check does not keep a retry timer running. A timer never installs: when an approved update stops waiting, it notifies you and sets the status to **Ready to install**, and you approve again in the approval terminal.
 
 ## Health checks
 

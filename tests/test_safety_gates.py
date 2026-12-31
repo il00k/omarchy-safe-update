@@ -5,7 +5,10 @@ import json
 import os
 import platform
 import re
+import shlex
+import stat
 import subprocess
+import tarfile
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -18,13 +21,13 @@ sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from helpers import TempHome
-from osu import health, news, preflight, recovery, snapshot
+from osu import backup, config, flow, health, helper, news, preflight, progress, recovery, snapshot, state, timer
 from osu.cli import main
 from osu.config import load
 from osu.flow import acknowledge_news, approve, check_now, recover, tick
 from osu.risk import classify, parse_pending
 from osu.runner import Result, run
-from osu.state import exclusive_lock, load_state, public_status, save_state
+from osu.state import exclusive_lock, iso, load_state, public_status, save_state
 
 NOW = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
 
@@ -72,7 +75,7 @@ class Updatable:
         self.checker = script(env.root / "checkupdates", "".join(f"echo '{line}'\n" for line in lines.split("\n")))
         self.update = script(env.root / "omarchy-update", f"echo ran > {self.log}\n")
         os.environ["OSU_CHECKUPDATES"] = str(self.checker)
-        os.environ["OSU_OMARCHY_UPDATE"] = str(self.update)
+        env.omarchy_update = self.update
 
 
 def silent(fn, *args, **kwargs):
@@ -140,8 +143,54 @@ class RecoveryTests(unittest.TestCase):
             found = recovery.detect({"phase": "idle"}, PACMAN_IDLE)
             self.assertTrue(found["detected"])
             self.assertTrue(found["stale_lock"])
-            self.assertIn(f"sudo rm {lock}", " ".join(found["steps"]))
+            self.assertIn(f"sudo rm -- {shlex.quote(str(lock))}", " ".join(found["steps"]))
             self.assertIn("Limine", " ".join(found["steps"]))
+
+    def test_lock_removal_step_is_quoted_and_ends_options(self) -> None:
+        with TempHome() as env:
+            odd = env.root / "odd dir; rm -rf ~" / "db.lck"
+            odd.parent.mkdir()
+            odd.write_text("", encoding="utf-8")
+            with mock.patch("osu.recovery.PACMAN_LOCK", odd):
+                found = recovery.detect({"phase": "idle"}, PACMAN_IDLE)
+            step = next(item for item in found["steps"] if "sudo rm" in item)
+            self.assertIn("sudo rm -- '", step)
+            command = step.split(": ", 1)[1]
+            self.assertEqual(shlex.split(command), ["sudo", "rm", "--", str(odd)])
+
+    def test_only_pgrep_status_1_means_pacman_is_not_running(self) -> None:
+        for code in (2, 3, 124, 127, -9):
+            unknown = runner_for({("pgrep", "-x", "pacman"): (code, "")})
+            self.assertTrue(recovery.pacman_running(unknown), code)
+        self.assertFalse(recovery.pacman_running(PACMAN_IDLE))
+        self.assertTrue(recovery.pacman_running(PACMAN_BUSY))
+
+        def broken(argv, timeout=60, **_kwargs):
+            raise OSError("pgrep is missing")
+
+        self.assertTrue(recovery.pacman_running(broken))
+
+    def test_unknown_pgrep_result_never_reports_a_stale_lock(self) -> None:
+        with TempHome() as env:
+            (env.root / "db.lck").write_text("", encoding="utf-8")
+            for code in (124, 127, 2):
+                found = recovery.detect({"phase": "idle"}, runner_for({("pgrep", "-x", "pacman"): (code, "")}))
+                self.assertFalse(found["stale_lock"], code)
+                self.assertNotIn("sudo rm", " ".join(found["steps"]))
+
+    def test_interrupted_preparing_phase_needs_no_pacman_recovery(self) -> None:
+        with TempHome():
+            state = load_state()
+            state.update({"phase": "preparing", "checked": True, "packages": ["foo 1 -> 2"], "pending_count": 1})
+            save_state(state)
+            self.assertNotIn("preparing", recovery.UPDATE_PHASES)
+            self.assertFalse(recovery.detect(load_state(), PACMAN_IDLE)["detected"])
+            _state, out = silent(approve, quiet_cfg(), assume_yes=False, runner=PACMAN_IDLE, confirmer=lambda _t: False)
+            after = load_state()
+            self.assertEqual(after["phase"], "ready")
+            self.assertNotEqual(after.get("last_result"), "interrupted")
+            self.assertIn("Nothing was installed", after["detail"])
+            self.assertNotIn("pacman -Dk", out)
 
     def test_lock_held_by_running_pacman_is_not_stale(self) -> None:
         with TempHome() as env:
@@ -215,7 +264,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertTrue(lock.exists())
             self.assertEqual(state["phase"], "idle")
             self.assertEqual(state["packages"], [])
-            self.assertIn(f"sudo rm {lock}", out)
+            self.assertIn(f"sudo rm -- {shlex.quote(str(lock))}", out)
 
     def test_recover_without_lock_resets_and_succeeds(self) -> None:
         with TempHome():
@@ -250,14 +299,17 @@ class SnapshotTests(unittest.TestCase):
         folder.mkdir(exist_ok=True)
         (folder / "root").write_text('SUBVOLUME="/"\n', encoding="utf-8")
 
-    def test_omarchy_managed_snapshot_is_not_duplicated(self) -> None:
+    def test_omarchy_snapshot_is_advisory_only(self) -> None:
+        # omarchy update continues when omarchy-snapshot create fails, so it
+        # can never replace this app's own snapshot.
         with TempHome() as env:
             self._root_config(env)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(script(env.root / "omarchy-update", "omarchy-snapshot create\n"))
+            env.omarchy_update = script(env.root / "omarchy-update", "omarchy-snapshot create\n")
             with mock.patch("osu.snapshot.which", self._which("snapper", "omarchy-snapshot")):
                 plan = snapshot.detect_strategy()
-            self.assertEqual(plan["strategy"], "omarchy-managed")
+            self.assertEqual(plan["strategy"], "osu-managed")
             self.assertTrue(plan["ok"])
+            self.assertIn("continues if it fails", plan["detail"])
 
     def test_missing_snapper_config_is_unavailable(self) -> None:
         with TempHome():
@@ -266,27 +318,72 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(plan["strategy"], "unavailable")
             self.assertFalse(plan["ok"])
 
-    def test_snap_pac_hook_counts_as_a_snapshot(self) -> None:
+    SNAP_PAC_PRE = (
+        "[Trigger]\nOperation = Upgrade\nOperation = Install\nOperation = Remove\nType = Package\nTarget = *\n\n"
+        "[Action]\nDescription = Performing snapper pre snapshots...\nDepends = snap-pac\n"
+        "When = PreTransaction\nExec = /usr/share/libalpm/scripts/snap-pac pre\nAbortOnFail\nNeedsTargets\n"
+    )
+
+    def _hook(self, env: TempHome, body: str | None, *, folder: str = "usr-alpm-hooks", name: str = "05-snap-pac-pre.hook"):
+        hooks = env.root / folder
+        hooks.mkdir(exist_ok=True)
+        path = hooks / name
+        if body is None:
+            path.symlink_to("/dev/null")
+        else:
+            path.write_text(body, encoding="utf-8")
+        return path
+
+    def _strategy(self) -> str:
+        with mock.patch("osu.snapshot.which", self._which("snapper")):
+            return snapshot.detect_strategy()["strategy"]
+
+    def test_active_snap_pac_pre_transaction_hook_counts_as_a_snapshot(self) -> None:
         with TempHome() as env:
             self._root_config(env)
-            hooks = env.root / "alpm-hooks"
-            hooks.mkdir()
-            (hooks / "05-snap-pac-pre.hook").write_text("", encoding="utf-8")
-            os.environ["OSU_OMARCHY_UPDATE"] = str(script(env.root / "omarchy-update", "pacman -Syu\n"))
-            with mock.patch("osu.snapshot.which", self._which("snapper")):
-                self.assertEqual(snapshot.detect_strategy()["strategy"], "pacman-hook")
+            self._hook(env, self.SNAP_PAC_PRE)
+            env.omarchy_update = script(env.root / "omarchy-update", "pacman -Syu\n")
+            self.assertEqual(self._strategy(), "pacman-hook")
+
+    def test_etc_hook_of_the_same_name_overrides_the_packaged_one(self) -> None:
+        with TempHome() as env:
+            self._root_config(env)
+            self._hook(env, "[Action]\nWhen = PostTransaction\nExec = /bin/true\n")
+            self._hook(env, self.SNAP_PAC_PRE, folder="alpm-hooks")
+            self.assertEqual(self._strategy(), "pacman-hook")
+
+    def test_hooks_that_do_not_take_a_pre_snapshot_are_rejected(self) -> None:
+        cases = {
+            "empty file": ("", "05-snap-pac-pre.hook"),
+            "no .hook suffix": (self.SNAP_PAC_PRE, "05-snap-pac-pre.hook.disabled"),
+            "commented When": (self.SNAP_PAC_PRE.replace("When = PreTransaction", "# When = PreTransaction"), "05-snap-pac-pre.hook"),
+            "post transaction": (self.SNAP_PAC_PRE.replace("PreTransaction", "PostTransaction"), "05-snap-pac-pre.hook"),
+            "commented Exec": (self.SNAP_PAC_PRE.replace("Exec =", "#Exec ="), "05-snap-pac-pre.hook"),
+        }
+        for label, (body, name) in cases.items():
+            with self.subTest(label), TempHome() as env:
+                self._root_config(env)
+                self._hook(env, body, name=name)
+                self.assertEqual(self._strategy(), "osu-managed")
+
+    def test_hook_masked_with_dev_null_in_etc_is_rejected(self) -> None:
+        with TempHome() as env:
+            self._root_config(env)
+            self._hook(env, self.SNAP_PAC_PRE)
+            self._hook(env, None, folder="alpm-hooks")
+            self.assertEqual(self._strategy(), "osu-managed")
 
     def test_without_omarchy_snapshot_this_app_takes_one(self) -> None:
         with TempHome() as env:
             self._root_config(env)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(script(env.root / "omarchy-update", "pacman -Syu\n"))
+            env.omarchy_update = script(env.root / "omarchy-update", "pacman -Syu\n")
             with mock.patch("osu.snapshot.which", self._which("snapper", "omarchy-snapshot")):
                 self.assertEqual(snapshot.detect_strategy()["strategy"], "osu-managed")
 
     def test_create_argv_is_constant_sudo_snapper(self) -> None:
         argv = list(snapshot.CREATE_ARGV)
-        self.assertEqual(argv[:2], ["sudo", "snapper"])
-        self.assertTrue(all("/" not in part for part in argv))
+        self.assertEqual(argv[:2], ["/usr/bin/sudo", "snapper"])
+        self.assertTrue(all("/" not in part for part in argv[1:]))
         self.assertIn("--print-number", argv)
 
     def _passthrough(self, code: int, lines: list[str]):
@@ -336,20 +433,77 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(state["snapshot_strategy"], "osu-managed")
             self.assertEqual(state["last_result"], "ok")
 
-    def test_omarchy_managed_update_never_calls_snapper_itself(self) -> None:
+    def _require_snapshot_case(self, env: TempHome, update_body: str, created):
+        update = Updatable(env)
+        update.update.write_text(f"#!/bin/sh\n{update_body}echo ran > {update.log}\n", encoding="utf-8")
+        self._root_config(env)
+        check_now(load(), dry_run=True, runner=PACMAN_IDLE)
+        with mock.patch("osu.snapshot.which", self._which("snapper", "omarchy-snapshot")), mock.patch(
+            "osu.snapshot.create_snapshot", created
+        ):
+            state, _out = silent(approve, quiet_cfg(snapshot=True), assume_yes=True, runner=PACMAN_IDLE)
+        return update, state
+
+    def test_commented_omarchy_snapshot_does_not_satisfy_require_snapshot(self) -> None:
         with TempHome() as env:
-            update = Updatable(env)
-            update.update.write_text(f"#!/bin/sh\n# omarchy-snapshot create\necho ran > {update.log}\n", encoding="utf-8")
-            self._root_config(env)
-            check_now(load(), dry_run=True, runner=PACMAN_IDLE)
+            created = mock.Mock(return_value=(False, "snapper exited with status 1; the snapshot was not taken."))
+            update, state = self._require_snapshot_case(env, "# omarchy-snapshot create\n", created)
+            created.assert_called_once()
+            self.assertFalse(update.log.exists())
+            self.assertEqual(state["label"], "Stopped")
+
+    def test_active_omarchy_snapshot_still_runs_this_apps_snapshot(self) -> None:
+        with TempHome() as env:
+            created = mock.Mock(return_value=(False, "snapper exited with status 1; the snapshot was not taken."))
+            update, state = self._require_snapshot_case(env, "omarchy-snapshot create || true\n", created)
+            created.assert_called_once()
+            self.assertFalse(update.log.exists())
+            self.assertEqual(state["phase"], "failed")
+
+    def test_masked_snap_pac_hook_does_not_satisfy_require_snapshot(self) -> None:
+        with TempHome() as env:
+            self._hook(env, self.SNAP_PAC_PRE)
+            self._hook(env, None, folder="alpm-hooks")
+            created = mock.Mock(return_value=(False, "snapper exited with status 1; the snapshot was not taken."))
+            update, state = self._require_snapshot_case(env, "", created)
+            created.assert_called_once()
+            self.assertFalse(update.log.exists())
+            self.assertEqual(state["label"], "Stopped")
+
+    def test_verified_snap_pac_hook_update_never_calls_snapper_itself(self) -> None:
+        with TempHome() as env:
+            self._hook(env, self.SNAP_PAC_PRE)
             created = mock.Mock()
-            with mock.patch("osu.snapshot.which", self._which("snapper", "omarchy-snapshot")), mock.patch(
-                "osu.snapshot.create_snapshot", created
-            ):
-                state, _out = silent(approve, quiet_cfg(snapshot=True), assume_yes=True, runner=PACMAN_IDLE)
+            update, state = self._require_snapshot_case(env, "", created)
             created.assert_not_called()
             self.assertTrue(update.log.exists())
-            self.assertEqual(state["snapshot_strategy"], "omarchy-managed")
+            self.assertEqual(state["snapshot_strategy"], "pacman-hook")
+
+    def test_phase_stays_preparing_until_the_snapshot_succeeds(self) -> None:
+        with TempHome() as env:
+            seen = {}
+
+            def created():
+                seen["phase"] = load_state()["phase"]
+                seen["history"] = (env.home / ".local/state/omarchy-safe-update/history.jsonl").read_text()
+                return True, "Took snapshot 9."
+
+            update, state = self._require_snapshot_case(env, "", created)
+            self.assertEqual(seen["phase"], "preparing")
+            self.assertNotIn("install_start", seen["history"])
+            self.assertTrue(update.log.exists())
+            self.assertEqual(state["last_result"], "ok")
+
+    def test_cancel_during_the_snapshot_stops_before_omarchy_update(self) -> None:
+        with TempHome() as env:
+            def created():
+                flow.cancel()
+                return True, "Took snapshot 9."
+
+            with redirect_stdout(io.StringIO()):
+                update, state = self._require_snapshot_case(env, "", created)
+            self.assertFalse(update.log.exists())
+            self.assertIn("Cancelled", state["detail"])
 
     def test_rollback_points_to_limine_and_omarchy_menu(self) -> None:
         text = snapshot.rollback_instructions()
@@ -428,14 +582,14 @@ class NewsTests(unittest.TestCase):
         with self.assertRaises(news.FeedError):
             news.fetch_feed("file:///etc/passwd")
 
-    def _news_on(self, fetcher):
-        os.environ.pop("OSU_SKIP_NEWS", None)
+    def _news_on(self, env: TempHome, fetcher):
+        env.news_fetcher = fetcher
         return mock.patch("osu.news.fetch_feed", fetcher)
 
     def test_blocking_news_stops_approve_until_acknowledged(self) -> None:
         with TempHome() as env:
             update = Updatable(env)
-            with self._news_on(lambda _url: FEED), mock.patch("osu.news.datetime") as fake_dt:
+            with self._news_on(env, lambda _url: FEED), mock.patch("osu.news.datetime") as fake_dt:
                 fake_dt.now.return_value = NOW
                 fake_dt.fromisoformat = datetime.fromisoformat
                 state = check_now(load(), dry_run=True, runner=PACMAN_IDLE)
@@ -467,12 +621,69 @@ class NewsTests(unittest.TestCase):
 
         with TempHome() as env:
             update = Updatable(env)
-            with self._news_on(offline):
+            with self._news_on(env, offline):
                 state = check_now(load(), dry_run=True, runner=PACMAN_IDLE)
             self.assertTrue(state["arch_news_offline"])
             self.assertIn("could not be checked", state["detail"])
-            silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
+            status = json.loads((env.home / ".local/state/omarchy-safe-update/status.json").read_text())
+            self.assertTrue(status["arch_news_offline"])
+            self.assertIn("could not be checked", status["arch_news_warning"])
+            _state, out = silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
+            warning = out.index("WARNING: Arch news could not be checked")
+            self.assertLess(warning, out.index("Starting Omarchy's update"))
             self.assertTrue(update.log.exists())
+
+    def test_control_and_bidi_characters_are_stripped(self) -> None:
+        evil = FEED.replace(
+            b"grub 2:2.12 requires manual intervention",
+            # Raw C0 bytes are not legal XML, but escaped ones survive unescape().
+            "grub&amp;#x1b;]8;;https://evil/&amp;#x07; 2:2.12 \u202erequires\u2066 manual intervention\x9b".encode(),
+        )
+        item = news.parse_feed(evil)[0]
+        self.assertIsNone(re.search("[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\u200e\u200f]", item["title"]))
+        self.assertTrue(item["manual_intervention"])
+        self.assertEqual(news.safe_text("a\x1b[2Jb\u200fc"), "a [2Jb c")
+
+    def test_links_must_be_https(self) -> None:
+        for bad in ("http://archlinux.org/news/x/", "javascript:alert(1)", "file:///etc/passwd", "https://user@evil/"):
+            feed = FEED.replace(b"https://archlinux.org/news/grub-manual/</link>", bad.encode() + b"</link>")
+            self.assertEqual(news.parse_feed(feed)[0]["link"], "", bad)
+        self.assertEqual(news.parse_feed(FEED)[0]["link"], "https://archlinux.org/news/grub-manual/")
+
+    def test_printed_news_is_sanitized(self) -> None:
+        with TempHome():
+            state = load_state()
+            state["arch_news_items"] = [
+                {"id": "x", "title": "t\x1b[31m\u202eevil", "link": "http://evil/", "blocking": True}
+            ]
+            state["arch_news_blocking"] = True
+            save_state(state)
+            (_code, _state), out = silent(acknowledge_news, confirmer=lambda _text: False)
+            self.assertNotIn("\x1b", out)
+            self.assertNotIn("\u202e", out)
+            self.assertNotIn("http://evil/", out)
+
+    def test_utf16_feed_cannot_hide_a_doctype(self) -> None:
+        payload = '<?xml version="1.0" encoding="utf-16"?><!DOCTYPE x [<!ENTITY a "b">]><rss/>'.encode("utf-16")
+        with self.assertRaises(news.FeedError):
+            news.parse_feed(payload)
+        with self.assertRaises(news.FeedError):
+            news.parse_feed("<rss><!doctype x></rss>".encode())
+
+    def test_redirects_are_checked_before_they_are_followed(self) -> None:
+        handler = news._SameHostHTTPSRedirect("archlinux.org")
+        request = news.Request("https://archlinux.org/feeds/news/")
+        for target in ("http://archlinux.org/feeds/news/", "https://evil.example/feeds/news/"):
+            with self.assertRaises(news.FeedError):
+                handler.redirect_request(request, None, 302, "Found", {}, target)
+        followed = handler.redirect_request(request, None, 302, "Found", {}, "https://archlinux.org/feeds/news")
+        self.assertEqual(followed.full_url, "https://archlinux.org/feeds/news")
+
+    def test_feed_address_is_not_read_from_the_environment(self) -> None:
+        seen = []
+        with mock.patch.dict(os.environ, {"OSU_ARCH_NEWS_URL": "https://evil.example/", "OSU_SKIP_NEWS": "1"}):
+            news.gate(last_update=None, acknowledged=set(), fetcher=lambda url: seen.append(url) or FEED, now=NOW)
+        self.assertEqual(seen, [news.NEWS_URL])
 
 
 class PreflightTests(unittest.TestCase):
@@ -529,18 +740,18 @@ class PreflightTests(unittest.TestCase):
 
     def test_keyring_rides_the_full_upgrade(self) -> None:
         with TempHome() as env:
-            os.environ["OSU_OMARCHY_UPDATE"] = str(script(env.root / "u", "pacman -Syu\n"))
+            env.omarchy_update = script(env.root / "u", "pacman -Syu\n# omarchy-update-keyring\n")
             keyring = preflight.check_keyring(["archlinux-keyring 1 -> 2"])
             self.assertTrue(keyring["ok"])
             self.assertIn("same full upgrade", keyring["detail"])
-            os.environ["OSU_OMARCHY_UPDATE"] = str(script(env.root / "u", "omarchy-update-keyring\n"))
+            env.omarchy_update = script(env.root / "u", "omarchy-update-keyring\n")
             self.assertIn("omarchy update refreshes", preflight.check_keyring([])["detail"])
 
     def test_blocking_preflight_stops_install_and_download(self) -> None:
         with TempHome() as env:
             update = Updatable(env)
             downloaded = env.root / "downloaded"
-            os.environ["OSU_DOWNLOAD"] = str(script(env.root / "download", f"touch {downloaded}\n"))
+            env.download_cmd = script(env.root / "download", f"touch {downloaded}\n")
             cfg = load()
             cfg["mode"] = "download"
             with mock.patch("osu.conditions.disk_free_gb", return_value=1.0):
@@ -665,6 +876,285 @@ class HealthTests(unittest.TestCase):
             self.assertIn("Restart to finish", state["detail"])
             self.assertIn("1 new .pacnew", state["detail"])
             self.assertEqual(state["pending_items"], [])
+
+
+class BackgroundNeverInstallsTests(unittest.TestCase):
+    def _approved_and_waiting(self, env: TempHome) -> Updatable:
+        update = Updatable(env)
+        check_now(load(), dry_run=True, runner=PACMAN_IDLE)
+        state = load_state()
+        state.update({"phase": "waiting", "approved_at": iso(), "retry_needed": True, "waiting_for": ["on battery"]})
+        save_state(state)
+        return update
+
+    def test_timer_ticks_never_install_when_the_wait_clears(self) -> None:
+        for kwargs in ({"retry": True}, {"scheduled": True}, {}):
+            with self.subTest(**kwargs), TempHome() as env:
+                update = self._approved_and_waiting(env)
+                sent = []
+                installer = mock.Mock(side_effect=AssertionError("background run entered _install"))
+                with mock.patch("osu.flow._install", installer), mock.patch(
+                    "osu.flow.notify.send", side_effect=lambda *a, **k: sent.append(a) or True
+                ), mock.patch("osu.snapshot.run_passthrough") as sudo:
+                    state = tick(quiet_cfg(), dry_run=False, runner=PACMAN_IDLE, **kwargs)
+                installer.assert_not_called()
+                sudo.assert_not_called()
+                self.assertFalse(update.log.exists())
+                self.assertEqual(state["phase"], "ready")
+                self.assertEqual(state["label"], "Ready to install")
+                self.assertEqual(state["approved_at"], "")
+                self.assertFalse(state["retry_needed"])
+                self.assertIn("approve again", state["detail"])
+                self.assertTrue(any(args[1] == "Ready to install" for args in sent))
+
+    def test_approval_without_a_terminal_never_installs(self) -> None:
+        with TempHome() as env:
+            update = Updatable(env)
+            check_now(load(), dry_run=True, runner=PACMAN_IDLE)
+            env.interactive = False
+            with mock.patch("osu.snapshot.create_snapshot") as created:
+                state, out = silent(approve, quiet_cfg(snapshot=True), assume_yes=True, runner=PACMAN_IDLE)
+            created.assert_not_called()
+            self.assertFalse(update.log.exists())
+            self.assertEqual(state["phase"], "ready")
+            self.assertIn("approval terminal", out)
+
+    def test_interactive_terminal_needs_a_tty_on_stdin(self) -> None:
+        with mock.patch("sys.stdin", io.StringIO("yes\n")):
+            self.assertFalse(flow._interactive_terminal())
+        with mock.patch("sys.stdin", None):
+            self.assertFalse(flow._interactive_terminal())
+        tty = mock.Mock()
+        tty.isatty.return_value = True
+        with mock.patch("sys.stdin", tty):
+            self.assertTrue(flow._interactive_terminal())
+
+
+class HelperTests(unittest.TestCase):
+    def test_helper_path_is_never_read_from_the_environment(self) -> None:
+        with TempHome() as env:
+            fake = script(env.root / "helper", "exit 0\n")
+            with mock.patch.dict(os.environ, {"OSU_DOWNLOAD_HELPER": str(fake)}), mock.patch(
+                "osu.helper.HELPER_PATH", env.root / "missing"
+            ):
+                self.assertIsNone(helper.trusted_helper())
+
+    def test_helper_not_owned_by_root_is_rejected(self) -> None:
+        with TempHome() as env:
+            fake = script(env.root / "helper", "exit 0\n")
+            fake.chmod(0o755)
+            with mock.patch("osu.helper.HELPER_PATH", fake):
+                if os.geteuid() != 0:
+                    self.assertIsNone(helper.trusted_helper())
+                with mock.patch("osu.helper.Path.lstat") as lstat:
+                    lstat.return_value = os.stat_result((stat.S_IFREG | 0o755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                    self.assertEqual(helper.trusted_helper(), fake)
+                    lstat.return_value = os.stat_result((stat.S_IFREG | 0o777, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                    self.assertIsNone(helper.trusted_helper())
+                    lstat.return_value = os.stat_result((stat.S_IFLNK | 0o755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                    self.assertIsNone(helper.trusted_helper())
+
+    def test_dry_run_names_absolute_sudo_and_the_constant_path(self) -> None:
+        with mock.patch("osu.helper.trusted_helper", return_value=helper.HELPER_PATH):
+            ok, detail = helper.download_with_helper(dry_run=True)
+        self.assertTrue(ok)
+        self.assertIn(f"/usr/bin/sudo -n {helper.HELPER_PATH}", detail)
+
+    def test_no_bare_sudo_in_python_sources(self) -> None:
+        for path in sorted((ROOT / "lib" / "osu").glob("*.py")):
+            self.assertNotIn('["sudo"', path.read_text(encoding="utf-8"), path.name)
+            self.assertNotIn('("sudo"', path.read_text(encoding="utf-8"), path.name)
+
+    def test_root_helper_registers_cleanup_before_mktemp(self) -> None:
+        text = (ROOT / "helpers" / "omarchy-safe-update-download").read_text(encoding="utf-8")
+        first = text.index("$(mktemp")
+        self.assertLess(text.index('dbdir=""'), first)
+        self.assertLess(text.index('conf=""'), first)
+        self.assertLess(text.index("trap cleanup EXIT INT TERM"), first)
+
+    def test_root_helper_cleans_up_when_the_second_mktemp_fails(self) -> None:
+        with TempHome() as env:
+            bindir = env.root / "fakebin"
+            bindir.mkdir()
+            run_dir = env.root / "run"
+            run_dir.mkdir()
+            script(bindir / "id", "echo 0\n")
+            # The first mktemp makes a real folder; the second one fails.
+            script(
+                bindir / "mktemp",
+                f'if [ "$1" = "-d" ]; then d="{run_dir}/db"; /usr/bin/mkdir "$d"; echo "$d"; exit 0; fi\nexit 1\n',
+            )
+            text = (ROOT / "helpers" / "omarchy-safe-update-download").read_text(encoding="utf-8")
+            patched = env.root / "helper.sh"
+            patched.write_text(text.replace('PATH="/usr/bin:/bin"', f'PATH="{bindir}:/usr/bin:/bin"'), encoding="utf-8")
+            done = subprocess.run(["/bin/sh", str(patched)], capture_output=True, text=True, check=False)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual(list(run_dir.iterdir()), [])
+
+
+class HealthFailClosedTests(unittest.TestCase):
+    def test_failed_units_query_error_fails_the_check(self) -> None:
+        for code in (1, 4, 127):
+            broken = runner_for({("systemctl", "--failed"): (code, ""), ("systemctl", "--user", "--failed"): (0, "")})
+            ok, detail, units = health.check_failed_units([], broken)
+            self.assertFalse(ok, code)
+            self.assertIn("could not be checked", detail)
+            self.assertEqual(units, [])
+        user_broken = runner_for({("systemctl", "--failed"): (0, ""), ("systemctl", "--user", "--failed"): (1, "")})
+        self.assertFalse(health.check_failed_units([], user_broken)[0])
+
+        def missing(argv, timeout=60, **_kwargs):
+            raise OSError("systemctl is missing")
+
+        self.assertFalse(health.check_failed_units([], missing)[0])
+
+    def test_url_check_refuses_invalid_redirect_targets(self) -> None:
+        handler = health._CheckedRedirect()
+        request = health.Request("https://example.com/")
+        for target in ("file:///etc/passwd", "ftp://example.com/", "https://user:pw@example.com/", "gopher://x/"):
+            with self.assertRaises(health.UnsafeRedirect):
+                handler.redirect_request(request, None, 302, "Found", {}, target)
+        followed = handler.redirect_request(request, None, 302, "Found", {}, "https://example.com/next")
+        self.assertEqual(followed.full_url, "https://example.com/next")
+
+    def test_url_check_reports_a_refused_redirect_as_a_failure(self) -> None:
+        def opener_with_redirect(*_handlers):
+            class Opener:
+                def open(self, *_a, **_k):
+                    raise health.UnsafeRedirect("refused redirect to an invalid URL (302)")
+
+            return Opener()
+
+        with mock.patch("osu.health.build_opener", opener_with_redirect):
+            ok, detail = health.check_url("https://example.com/")
+        self.assertFalse(ok)
+        self.assertIn("refused redirect", detail)
+
+
+class ConfigValidationTests(unittest.TestCase):
+    def _cfg_with_delay(self, value: str):
+        with TempHome() as env:
+            path = env.home / ".config" / "omarchy-safe-update" / "config.toml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"[schedule]\nrandomized_delay = {json.dumps(value)}\n", encoding="utf-8")
+            return load()
+
+    def test_randomized_delay_accepts_plain_spans(self) -> None:
+        for value in ("15m", "30", "1h", "2d", "45s"):
+            self.assertEqual(self._cfg_with_delay(value)["schedule"]["randomized_delay"], value)
+
+    def test_randomized_delay_rejects_directives_and_newlines(self) -> None:
+        for value in ("15m\nExecStart=/bin/sh", "15m ", "1 h", "", "15min", "-5m", "15m\n"):
+            with self.assertRaises(config.ConfigError, msg=repr(value)):
+                self._cfg_with_delay(value)
+
+
+class AtomicWriteTests(unittest.TestCase):
+    def _state(self, env: TempHome) -> Path:
+        folder = env.home / ".local/state/omarchy-safe-update"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def test_history_cancel_progress_and_timer_flag_refuse_symlinks(self) -> None:
+        from osu.paths import cancel_flag, history_file, progress_file, timers_disabled_flag
+
+        with TempHome() as env:
+            self._state(env)
+            victim = env.root / "victim"
+            victim.write_text("keep\n", encoding="utf-8")
+            writers = {
+                history_file: lambda: state.append_history({"event": "x"}),
+                cancel_flag: flow.cancel,
+                progress_file: lambda: progress.set_idle(),
+                timers_disabled_flag: lambda: timer.disable_timers(),
+            }
+            for path_fn, write in writers.items():
+                with self.subTest(path_fn.__name__):
+                    target = path_fn()
+                    target.unlink(missing_ok=True)
+                    target.symlink_to(victim)
+                    with self.assertRaises(OSError), redirect_stdout(io.StringIO()):
+                        write()
+                    self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
+                    target.unlink()
+
+    def test_history_is_private_and_keeps_recent_lines(self) -> None:
+        from osu.paths import history_file
+
+        with TempHome():
+            state.append_history({"event": "old", "at": "2000-01-01T00:00:00+00:00"})
+            state.append_history({"event": "new"})
+            path = history_file()
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            events = [json.loads(line)["event"] for line in path.read_text().splitlines()]
+            self.assertEqual(events, ["new"])
+
+    def test_backup_is_written_privately_and_replaces_a_symlink(self) -> None:
+        with TempHome() as env:
+            (env.home / ".config" / "app.conf").write_text("x", encoding="utf-8")
+            from osu.paths import backup_dir
+
+            backup_dir().mkdir(parents=True, exist_ok=True)
+            victim = env.root / "victim"
+            victim.write_text("keep", encoding="utf-8")
+            with mock.patch("osu.backup.datetime") as fake_dt:
+                fake_dt.now.return_value = NOW
+                planted = backup_dir() / "config-20261230T120000Z.tar.gz"
+                planted.symlink_to(victim)
+                _stamp, archive = backup.create_backup()
+            self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+            self.assertFalse(archive.is_symlink())
+            self.assertEqual(stat.S_IMODE(archive.stat().st_mode), 0o600)
+            self.assertEqual([p.name for p in backup_dir().iterdir() if p.name.startswith(".")], [])
+
+    def test_restore_skips_links_fifos_and_devices(self) -> None:
+        with TempHome() as env:
+            archive = env.root / "evil.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                for name, kind in (
+                    ("config", tarfile.DIRTYPE),
+                    ("config/ok.conf", tarfile.REGTYPE),
+                    ("config/pipe", tarfile.FIFOTYPE),
+                    ("config/dev", tarfile.CHRTYPE),
+                    ("config/blk", tarfile.BLKTYPE),
+                    ("config/link", tarfile.SYMTYPE),
+                    ("config/hard", tarfile.LNKTYPE),
+                ):
+                    info = tarfile.TarInfo(name)
+                    info.type = kind
+                    info.mode = 0o700 if kind == tarfile.DIRTYPE else 0o600
+                    if kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+                        info.linkname = "config/ok.conf"
+                    data = io.BytesIO(b"ok" if kind == tarfile.REGTYPE else b"")
+                    info.size = 2 if kind == tarfile.REGTYPE else 0
+                    tar.addfile(info, data if kind == tarfile.REGTYPE else None)
+            with tarfile.open(archive, "r:gz") as tar:
+                names = [member.name for member in backup._safe_members(tar, env.root / "x")]
+            self.assertEqual(names, ["config", "config/ok.conf"])
+            dest = env.root / "restored"
+            backup.restore_config(archive, dest)
+            self.assertEqual(sorted(p.name for p in dest.iterdir()), ["ok.conf"])
+
+
+class NoSafetyGateEnvOverrideTests(unittest.TestCase):
+    GATE_VARS = (
+        "OSU_SKIP_NEWS",
+        "OSU_ARCH_NEWS_URL",
+        "OSU_OMARCHY_UPDATE",
+        "OSU_OMARCHY_BIN",
+        "OSU_SNAPSHOT_STRATEGY",
+        "OSU_SNAPPER_CONFIG_DIR",
+        "OSU_ALPM_HOOK_DIRS",
+        "OSU_DOWNLOAD_HELPER",
+        "OSU_DOWNLOAD",
+        "OSU_PACMAN_LOCK",
+    )
+
+    def test_production_code_reads_no_safety_gate_overrides(self) -> None:
+        for path in sorted((ROOT / "lib" / "osu").glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for name in self.GATE_VARS:
+                self.assertIsNone(re.search(rf"\b{name}\b", text), f"{path.name} reads {name}")
 
 
 if __name__ == "__main__":

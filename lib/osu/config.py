@@ -92,6 +92,7 @@ DEFAULTS: dict[str, Any] = {
 
 ALLOWED_MODES = {"notify", "download", "approve"}
 ON_CALENDAR_RE = __import__("re").compile(r"^[A-Za-z0-9*: ,./_-]{3,80}$")
+RANDOMIZED_DELAY_RE = __import__("re").compile(r"[0-9]+[smhd]?")
 CATEGORY_KEYS = tuple(DEFAULTS["categories"].keys())
 
 
@@ -275,7 +276,7 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
         raise ConfigError("schedule.on_calendar is not a valid systemd calendar expression")
     schedule["on_calendar"] = calendar
     delay = schedule.get("randomized_delay", "15m")
-    if not isinstance(delay, str) or not delay or len(delay) > 16:
+    if not isinstance(delay, str) or len(delay) > 16 or not RANDOMIZED_DELAY_RE.fullmatch(delay):
         raise ConfigError("schedule.randomized_delay must be a short systemd time span")
     schedule["randomized_delay"] = delay
     schedule["retry_minutes"] = _as_int(

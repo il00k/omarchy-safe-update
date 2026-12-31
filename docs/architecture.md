@@ -44,16 +44,16 @@ Install copies `lib/osu` into `~/.local/share/omarchy-safe-update` and links `~/
 
 ## Install path
 
-1. User runs `approve` and types `yes`.
-2. Wait-while conditions must be clear.
-3. Snapshot support is checked when required.
+1. User runs `approve` in a terminal and types `yes`.
+2. Wait-while conditions must be clear. If they are not, the retry timer re-checks them, but a timer never installs: when the wait clears it notifies and sets the state back to ready, and the user approves again in the approval terminal.
+3. Snapshot support is checked when required. Omarchy's own snapshot attempt does not count, because `omarchy update` continues when it fails. Only an active, unmasked snap-pac `PreTransaction` hook replaces this app's own `sudo snapper create`; otherwise the app takes the snapshot and stops if it fails.
 4. Health baseline is recorded for optional checks.
 5. `~/.config` is backed up.
-6. `omarchy update` runs with no timeout, so a started update is never killed.
+6. `omarchy update` runs with no timeout, so a started update is never killed. The phase changes from `preparing` to `installing` only right before it starts.
 7. Enabled Flatpak, Snap, plugin, and theme updates run after Omarchy succeeds.
 8. Health checks run. Failure points at snapshot rollback and config restore.
 
-`omarchy_update_argv()` returns `["omarchy", "update"]`. Tests may override that with `OSU_OMARCHY_UPDATE`.
+`omarchy_update_argv()` returns `["omarchy", "update"]`. No environment variable can replace it or switch off a safety gate; tests patch the module instead.
 
 ## State and files
 

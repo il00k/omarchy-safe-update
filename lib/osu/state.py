@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import time
 from contextlib import contextmanager
@@ -10,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from osu.atomic import read_json, write_json
+from osu.atomic import read_json, write_json, write_text
 from osu.paths import ensure_private_dir, history_file, lock_file, state_dir, status_file
 
 PHASES = (
@@ -168,25 +169,26 @@ def append_history(event: dict[str, Any], keep_days: int = 90) -> None:
     path = history_file()
     event = dict(event)
     event.setdefault("at", iso())
-    line = __import__("json").dumps(event, sort_keys=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(line + "\n")
-    os.chmod(path, 0o600)
+    line = json.dumps(event, sort_keys=True)
     cutoff = utcnow() - timedelta(days=keep_days)
     kept: list[str] = []
-    try:
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            try:
-                item = __import__("json").loads(raw)
-            except ValueError:
-                continue
-            stamp = parse_iso(item.get("at"))
-            if stamp is None or stamp >= cutoff:
-                kept.append(raw)
-    except OSError:
-        return
-    path.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
-    os.chmod(path, 0o600)
+    existing: list[str] = []
+    if path.is_file() and not path.is_symlink():
+        try:
+            existing = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            existing = []
+    for raw in [*existing, line]:
+        try:
+            item = json.loads(raw)
+        except ValueError:
+            continue
+        stamp = parse_iso(item.get("at")) if isinstance(item, dict) else None
+        if stamp is None or stamp >= cutoff:
+            kept.append(raw)
+    # Rewritten atomically, so a symlink planted at the history path is
+    # refused instead of followed.
+    write_text(path, "\n".join(kept) + ("\n" if kept else ""))
 
 
 def lock_held() -> bool:

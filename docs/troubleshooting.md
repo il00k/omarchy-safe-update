@@ -47,7 +47,7 @@ A wait-while condition is active. Read the detail line. Common reasons:
 - a listed process is running
 - free disk space is under the configured limit
 
-Plug in, leave the metered network, close the app, or free disk space. The retry timer will try again. You can also run `omarchy-safe-update status` to see the reasons.
+Plug in, leave the metered network, close the app, or free disk space. The retry timer will check again and notify you when the wait is over; then approve again to install. You can also run `omarchy-safe-update status` to see the reasons.
 
 ## I approved, but nothing installed
 

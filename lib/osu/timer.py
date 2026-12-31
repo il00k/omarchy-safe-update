@@ -222,8 +222,7 @@ def disable_timers(runner: Runner = run) -> None:
     from osu.paths import ensure_private_dir, state_dir, timers_disabled_flag
 
     ensure_private_dir(state_dir())
-    timers_disabled_flag().write_text("disabled\n", encoding="utf-8")
-    os.chmod(timers_disabled_flag(), 0o600)
+    write_text(timers_disabled_flag(), "disabled\n")
     for timer in (TIMER, RETRY_TIMER):
         systemctl(["disable", "--now", timer], runner)
 

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import os
+import sys
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
-from osu import backup, check, conditions, download, health, news, notify, preflight, progress, recovery, snapshot, timer
+from osu import atomic, backup, check, conditions, download, health, news, notify, preflight, progress, recovery, snapshot, timer
 from osu.paths import cancel_flag, ensure_private_dir, state_dir
 from osu.risk import classify
 from osu.runner import Result, run, run_passthrough, which
@@ -112,7 +112,8 @@ def tick(
             timer.sync_retry_timer(False)
             return state
         if state.get("phase") == "waiting" and state.get("approved_at"):
-            return _continue_waiting(cfg, state, dry_run=dry_run, runner=runner)
+            # A timer never installs: it only reports when the wait is over.
+            return _continue_waiting(cfg, state, dry_run=dry_run, runner=runner, interactive=False)
         if scheduled or retry:
             blocked = _guard_reasons(cfg, runner)
             if blocked:
@@ -179,6 +180,19 @@ def _interrupted(state: dict[str, Any], runner: Runner) -> bool:
 
     Callers hold this app's lock, so a stored update phase cannot be live.
     """
+    if state.get("phase") == "preparing":
+        # Cut off during the backup or the snapshot prompt, before omarchy
+        # update started. Nothing was installed, so no pacman recovery is needed.
+        _set(
+            state,
+            phase="ready" if int(state.get("pending_count") or 0) > 0 else "idle",
+            color="blue" if int(state.get("pending_count") or 0) > 0 else "gray",
+            label="Updates ready" if int(state.get("pending_count") or 0) > 0 else "No updates",
+            detail="The last update stopped before Omarchy's update started. Nothing was installed.",
+            approved_at="",
+            waiting_for=[],
+            retry_needed=False,
+        )
     found = recovery.detect(state, runner)
     state["recovery"] = found
     if not found["stuck_phase"]:
@@ -371,13 +385,10 @@ def approve(
         blocking_news = news.blocking_items(state)
         if blocking_news:
             print(_news_block_message(blocking_news))
-            for item in blocking_news:
-                print(f"  {item['title']}")
-                if item.get("link"):
-                    print(f"    {item['link']}")
+            _print_news_items(blocking_news)
             return state
-        print(state.get("label"))
-        print(state.get("detail"))
+        print(news.safe_text(state.get("label")))
+        print(news.safe_text(state.get("detail")))
         if state.get("packages"):
             print("Packages:")
             for line in state["packages"][:40]:
@@ -388,7 +399,12 @@ def approve(
         if state.get("news"):
             print("Arch news:")
             for title in state["news"]:
-                print(f"  {title}")
+                print(f"  {news.safe_text(title, 200)}")
+        if state.get("arch_news_offline") or state.get("arch_news_warning"):
+            print("WARNING: " + news.safe_text(
+                state.get("arch_news_warning")
+                or "Arch news could not be checked. Read https://archlinux.org/news/ before updating."
+            ))
         prompt = "Approve this update? Type yes to continue: "
         _clear_cancel_flag()
         state["cancel_requested"] = False
@@ -424,9 +440,10 @@ def continue_after_approval(
     dry_run: bool = False,
     runner: Runner = run,
 ) -> dict[str, Any]:
+    """Run right after the user typed yes in the approval terminal."""
     with exclusive_lock():
         state = load_state()
-        return _continue_waiting(cfg, state, dry_run=dry_run, runner=runner)
+        return _continue_waiting(cfg, state, dry_run=dry_run, runner=runner, interactive=True)
 
 
 def _approval_expired(cfg: dict[str, Any], state: dict[str, Any]) -> bool:
@@ -437,12 +454,21 @@ def _approval_expired(cfg: dict[str, Any], state: dict[str, Any]) -> bool:
     return utcnow() - approved > timedelta(hours=hours)
 
 
+def _interactive_terminal() -> bool:
+    """True only when a person sits at this process's terminal and can answer sudo."""
+    try:
+        return bool(sys.stdin) and sys.stdin.isatty()
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
 def _continue_waiting(
     cfg: dict[str, Any],
     state: dict[str, Any],
     *,
     dry_run: bool,
     runner: Runner,
+    interactive: bool,
 ) -> dict[str, Any]:
     if state.get("cancel_requested"):
         return _set(
@@ -492,15 +518,37 @@ def _continue_waiting(
             waiting_for=reasons,
             retry_needed=True,
         )
+    if not interactive:
+        return _ready_for_approval(cfg, state, runner)
     return _install(cfg, state, dry_run=dry_run, runner=runner)
+
+
+def _ready_for_approval(cfg: dict[str, Any], state: dict[str, Any], runner: Runner) -> dict[str, Any]:
+    """The wait is over, but installing needs the user at the approval terminal.
+
+    Background runs never start the update and never ask sudo for a password.
+    """
+    detail = "The wait is over. Open the approval window and approve again to install."
+    notify.send(cfg, "Ready to install", detail, event="ready", runner=runner)
+    pending = int(state.get("pending_count") or 0) > 0
+    return _set(
+        state,
+        phase="ready" if pending else "idle",
+        color="orange" if state.get("risk") in {"medium", "high"} else ("blue" if pending else "gray"),
+        label="Ready to install" if pending else "No updates",
+        detail=detail,
+        approved_at="",
+        waiting_for=[],
+        retry_needed=False,
+    )
+
+
+OMARCHY_UPDATE_ARGV = ("omarchy", "update")
 
 
 def omarchy_update_argv() -> list[str]:
     """Current Omarchy accepts `omarchy update` and `omarchy update -y`, not --noconfirm."""
-    override = os.environ.get("OSU_OMARCHY_UPDATE")
-    if override:
-        return [override]
-    return ["omarchy", "update"]
+    return list(OMARCHY_UPDATE_ARGV)
 
 
 def _install(
@@ -510,9 +558,15 @@ def _install(
     dry_run: bool,
     runner: Runner,
 ) -> dict[str, Any]:
+    if not _interactive_terminal():
+        # Defence in depth: only the approval terminal may start the update.
+        print("Installing needs the approval terminal. Run: omarchy-safe-update approve")
+        return _ready_for_approval(cfg, state, runner)
     if _cancel_requested():
         return _cancelled_before_install(state)
 
+    # "preparing" lasts through the backup and the snapshot. Nothing in it
+    # touches pacman, so an interrupt here needs no pacman recovery.
     _set(
         state,
         phase="preparing",
@@ -549,9 +603,33 @@ def _install(
             detail=detail,
             retry_needed=False,
         )
+    state["backup_id"] = backup_id
 
     if _cancel_requested():
         return _cancelled_before_install(state)
+
+    argv = omarchy_update_argv()
+    if not which(argv[0]):
+        detail = "omarchy update was not found. Nothing was installed."
+        return _set(state, phase="failed", color="orange", label="Failed", detail=detail, approved_at="")
+
+    if _cancel_requested():
+        return _cancelled_before_install(state)
+
+    # Omarchy's own snapshot attempt does not stop its update when it fails,
+    # so only a verified snap-pac hook can stand in for this one.
+    if plan["strategy"] == "osu-managed":
+        if dry_run:
+            print("dry-run: would run:", " ".join(snapshot.CREATE_ARGV))
+        else:
+            print("Taking a system snapshot first. Type your password if asked.")
+            ok, detail = snapshot.create_snapshot()
+            append_history({"event": "snapshot", "ok": ok, "detail": detail})
+            if not ok:
+                return _snapshot_stopped(cfg, state, detail, runner)
+            state["snapshot_detail"] = detail
+        if _cancel_requested():
+            return _cancelled_before_install(state)
 
     _set(
         state,
@@ -564,26 +642,6 @@ def _install(
         retry_needed=False,
     )
     append_history({"event": "install_start", "backup_id": backup_id, "dry_run": dry_run})
-
-    argv = omarchy_update_argv()
-    if argv != [os.environ.get("OSU_OMARCHY_UPDATE")] and not which("omarchy") and not os.environ.get("OSU_OMARCHY_UPDATE"):
-        detail = "omarchy update was not found."
-        return _set(state, phase="failed", color="orange", label="Failed", detail=detail)
-
-    if _cancel_requested():
-        return _cancelled_before_install(state)
-
-    if plan["strategy"] == "osu-managed":
-        if dry_run:
-            print("dry-run: would run:", " ".join(snapshot.CREATE_ARGV))
-        else:
-            print("Taking a system snapshot first. Type your password if asked.")
-            ok, detail = snapshot.create_snapshot()
-            append_history({"event": "snapshot", "ok": ok, "detail": detail})
-            if not ok:
-                return _snapshot_stopped(cfg, state, detail, runner)
-            state["snapshot_detail"] = detail
-
     if dry_run:
         print("dry-run: would run:", " ".join(argv))
         code = 0
@@ -599,7 +657,7 @@ def _install(
         )
 
     category_error = ""
-    if code == 0 and not dry_run and not os.environ.get("OSU_OMARCHY_UPDATE"):
+    if code == 0 and not dry_run:
         ok, category_detail = _run_separate_category_updates(cfg, dry_run=False)
         if not ok:
             category_error = category_detail
@@ -737,6 +795,14 @@ def _news_block_message(items: list[dict[str, Any]]) -> str:
     )
 
 
+def _print_news_items(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        print(f"  {news.safe_text(item.get('title'), 200)}")
+        link = news.safe_link(item.get("link"))
+        if link:
+            print(f"    {link}")
+
+
 def _print_recovery(found: dict[str, Any]) -> None:
     print(found["summary"])
     for step in found["steps"]:
@@ -797,10 +863,7 @@ def acknowledge_news(*, assume_yes: bool = False, confirmer: Callable[[str], boo
             print("No Arch news post is waiting for acknowledgement.")
             return 0, state
         print("These Arch news posts ask for manual intervention:")
-        for item in items:
-            print(f"  {item['title']}")
-            if item.get("link"):
-                print(f"    {item['link']}")
+        _print_news_items(items)
     if not assume_yes:
         ask = confirmer or (lambda text: input(text).strip().lower() in {"y", "yes"})
         if not ask("Have you read them and done what they ask? Type yes: "):
@@ -892,7 +955,7 @@ def _run_separate_category_updates(cfg: dict[str, Any], *, dry_run: bool) -> tup
 
 def cancel() -> dict[str, Any]:
     ensure_private_dir(state_dir())
-    cancel_flag().write_text("1\n", encoding="utf-8")
+    atomic.write_text(cancel_flag(), "1\n")
     try:
         with exclusive_lock(timeout=2):
             state = load_state()

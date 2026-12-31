@@ -2,14 +2,14 @@
 
 If an update leaves the computer in a bad state, you have two separate recoveries:
 
-1. **System snapshot** — Omarchy's own snapshot from before the update. This restores the system, not your home folder.
+1. **System snapshot** — a Snapper snapshot from before the update, taken by this app or by an active snap-pac pacman hook. This restores the system, not your home folder.
 2. **Config backup** — this app's copy of `~/.config`, taken just before install.
 
 A snapshot does not restore `~/.config`. Restore the matching config backup if needed.
 
 ## Before install
 
-If `backup.require_snapshot` is true (the default), install stops when Snapper or Omarchy snapshot tools are missing.
+If `backup.require_snapshot` is true (the default), install stops when Snapper or its `root` config is missing. Omarchy's own snapshot attempt does not count, because `omarchy update` carries on when it fails. Unless an active snap-pac `PreTransaction` hook takes the snapshot, this app runs `sudo snapper create` in the approval terminal first and stops the install if that fails.
 
 Just before `omarchy update`, this app writes a backup of `~/.config` under:
 

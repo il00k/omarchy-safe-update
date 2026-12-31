@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -10,8 +9,10 @@ from html import unescape
 from typing import Any, Callable
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from xml.etree import ElementTree
+
+from osu.validate import valid_http_url
 
 NEWS_URL = "https://archlinux.org/feeds/news/"
 MAX_BYTES = 512 * 1024
@@ -24,14 +25,39 @@ INTERVENTION_RE = re.compile(
     re.IGNORECASE,
 )
 TAG_RE = re.compile(r"<[^>]+>")
+# C0 and C1 controls (terminal escapes included) and Unicode bidi controls.
+UNSAFE_RE = re.compile("[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\u200e\u200f]")
 
 
 class FeedError(Exception):
     pass
 
 
-def feed_url() -> str:
-    return os.environ.get("OSU_ARCH_NEWS_URL") or NEWS_URL
+def safe_text(value: object, limit: int | None = None) -> str:
+    """Plain text with control and bidi characters removed and spaces collapsed."""
+    plain = " ".join(UNSAFE_RE.sub(" ", str(value or "")).split())
+    return plain if limit is None else plain[:limit]
+
+
+def safe_link(value: object) -> str:
+    link = safe_text(value, 300)
+    if link.startswith("https://") and valid_http_url(link):
+        return link
+    return ""
+
+
+class _SameHostHTTPSRedirect(HTTPRedirectHandler):
+    """Check every redirect before it is followed: https only, same host only."""
+
+    def __init__(self, hostname: str) -> None:
+        super().__init__()
+        self.hostname = hostname
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        target = urlsplit(newurl)
+        if target.scheme != "https" or target.hostname != self.hostname:
+            raise FeedError("the news feed redirected to another site")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def fetch_feed(url: str, timeout: float = TIMEOUT) -> bytes:
@@ -39,9 +65,10 @@ def fetch_feed(url: str, timeout: float = TIMEOUT) -> bytes:
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         raise FeedError("the news feed address must use https")
+    opener = build_opener(_SameHostHTTPSRedirect(parts.hostname))
     request = Request(url, headers={"User-Agent": "omarchy-safe-update/0.1"}, method="GET")
     try:
-        with urlopen(request, timeout=timeout) as response:
+        with opener.open(request, timeout=timeout) as response:
             final = urlsplit(response.geturl())
             if final.scheme != "https" or final.hostname != parts.hostname:
                 raise FeedError("the news feed redirected to another site")
@@ -56,8 +83,7 @@ def fetch_feed(url: str, timeout: float = TIMEOUT) -> bytes:
 def _text(node: ElementTree.Element | None, limit: int) -> str:
     if node is None or not node.text:
         return ""
-    plain = unescape(TAG_RE.sub(" ", node.text))
-    return " ".join(plain.split())[:limit]
+    return safe_text(unescape(TAG_RE.sub(" ", node.text)), limit)
 
 
 def _published(raw: str) -> str:
@@ -71,16 +97,23 @@ def _published(raw: str) -> str:
 
 
 def parse_feed(raw: bytes) -> list[dict[str, Any]]:
-    if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+    # Decode strictly as UTF-8 first, so a UTF-16 document cannot hide a
+    # DOCTYPE or ENTITY declaration from the check below.
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise FeedError("the Arch news feed was not UTF-8") from exc
+    upper = text.upper()
+    if "<!DOCTYPE" in upper or "<!ENTITY" in upper:
         raise FeedError("the Arch news feed contained a document type declaration")
     try:
-        root = ElementTree.fromstring(raw)
+        root = ElementTree.fromstring(text)
     except ElementTree.ParseError as exc:
         raise FeedError("the Arch news feed could not be read") from exc
     items = []
     for node in root.findall("./channel/item"):
         title = _text(node.find("title"), 200)
-        link = _text(node.find("link"), 300)
+        link = safe_link(_text(node.find("link"), 300))
         summary = _text(node.find("description"), 600)
         if not title:
             continue
@@ -128,13 +161,16 @@ def gate(
     """Fetch, parse, and evaluate. A fetch or parse failure fails open with a warning."""
     since = last_update or ((now or datetime.now(timezone.utc)) - timedelta(days=LOOKBACK_DAYS))
     try:
-        items = parse_feed((fetcher or fetch_feed)(feed_url()))
+        items = parse_feed((fetcher or fetch_feed)(NEWS_URL))
     except FeedError as exc:
         return {
             "arch_news_items": [],
             "arch_news_blocking": False,
             "arch_news_offline": True,
-            "arch_news_warning": f"Arch news could not be checked: {exc}. Read https://archlinux.org/news/ before updating.",
+            "arch_news_warning": (
+                f"Arch news could not be checked: {safe_text(exc, 200)}. "
+                "Read https://archlinux.org/news/ before updating."
+            ),
         }
     result = evaluate(items, since=since, acknowledged=acknowledged)
     result["arch_news_offline"] = False

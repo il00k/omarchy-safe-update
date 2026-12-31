@@ -1,26 +1,26 @@
 """Pre-update snapshot strategy.
 
-Omarchy's own `omarchy update` takes a snapper snapshot when it can. This module
-checks that it will, and only when it will not does it create one itself, inside
-the update step the user already approved.
+Omarchy's own `omarchy update` tries to take a snapper snapshot, but it carries
+on when that fails, so it can never stand in for the snapshot this app requires.
+Only a verified, active snap-pac PreTransaction pacman hook (which aborts the
+transaction when its snapshot fails) lets this app skip its own snapper call.
+Everything else takes the snapshot here, inside the update step the user
+already approved, and stops the update if it fails.
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-from osu.runner import Result, run, run_passthrough, which
-
-Runner = Callable[..., Result]
+from osu.runner import run_passthrough, which
 
 SNAPPER_CONFIG = "root"
 SNAPSHOT_DESCRIPTION = "omarchy-safe-update pre-update"
-# Every element is a constant. `snapper` is resolved by sudo's secure_path,
-# never by this user's PATH, so no user-controlled path reaches sudo.
+# Every element is a constant and sudo is an absolute path. `snapper` is then
+# resolved by sudo's secure_path, never by this user's PATH.
 CREATE_ARGV = (
-    "sudo",
+    "/usr/bin/sudo",
     "snapper",
     "-c",
     SNAPPER_CONFIG,
@@ -34,22 +34,20 @@ CREATE_ARGV = (
     SNAPSHOT_DESCRIPTION,
 )
 MAX_SCRIPT_BYTES = 512 * 1024
+MAX_HOOK_BYTES = 64 * 1024
+SNAPPER_CONFIG_DIR = Path("/etc/snapper/configs")
+# Lowest precedence first: a hook in /etc/pacman.d/hooks replaces the
+# packaged hook of the same file name, the way pacman resolves them.
+HOOK_DIRS = (Path("/usr/share/libalpm/hooks"), Path("/etc/pacman.d/hooks"))
 
 
-def _snapper_config_dir() -> Path:
-    return Path(os.environ.get("OSU_SNAPPER_CONFIG_DIR") or "/etc/snapper/configs")
-
-
-def _hook_dirs() -> list[Path]:
-    override = os.environ.get("OSU_ALPM_HOOK_DIRS")
-    if override:
-        return [Path(part) for part in override.split(":") if part]
-    return [Path("/usr/share/libalpm/hooks"), Path("/etc/pacman.d/hooks")]
+def omarchy_update_script() -> str | None:
+    return which("omarchy-update")
 
 
 def omarchy_update_mentions(needle: str) -> bool:
-    """True when the omarchy update script on this machine contains needle."""
-    found = os.environ.get("OSU_OMARCHY_UPDATE") or which("omarchy-update")
+    """True when a non-comment line of the omarchy update script contains needle."""
+    found = omarchy_update_script()
     if not found:
         return False
     try:
@@ -57,20 +55,75 @@ def omarchy_update_mentions(needle: str) -> bool:
             text = handle.read(MAX_SCRIPT_BYTES).decode("utf-8", "replace")
     except OSError:
         return False
-    return needle in text
+    return any(needle in line for line in _code_lines(text, "#"))
 
 
-def omarchy_takes_snapshot() -> bool:
+def omarchy_tries_snapshot() -> bool:
+    """Advisory only: Omarchy's update continues even when its snapshot fails."""
     return bool(which("omarchy-snapshot")) and omarchy_update_mentions("omarchy-snapshot create")
 
 
-def pacman_hook_takes_snapshot() -> bool:
-    for folder in _hook_dirs():
+def _code_lines(text: str, comment: str) -> list[str]:
+    lines = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line and not line.startswith(comment):
+            lines.append(line)
+    return lines
+
+
+def effective_hooks() -> dict[str, Path]:
+    """Hook files pacman would load, by file name, with /etc overriding /usr/share."""
+    hooks: dict[str, Path] = {}
+    for folder in HOOK_DIRS:
         try:
-            names = [entry.name for entry in folder.iterdir()]
+            entries = sorted(folder.iterdir())
         except OSError:
             continue
-        if any("snap-pac" in name for name in names):
+        for entry in entries:
+            if entry.name.endswith(".hook"):
+                hooks[entry.name] = entry
+    return hooks
+
+
+def _hook_text(path: Path) -> str:
+    """Read a hook, or return "" when pacman would treat it as masked or empty."""
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return ""
+    if resolved == Path("/dev/null") or not resolved.is_file():
+        return ""
+    try:
+        with open(resolved, "rb") as handle:
+            data = handle.read(MAX_HOOK_BYTES)
+    except OSError:
+        return ""
+    return data.decode("utf-8", "replace")
+
+
+def _is_snap_pac_pre_hook(text: str) -> bool:
+    section = ""
+    when_pre = False
+    execs_snap_pac = False
+    for line in _code_lines(text, "#"):
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if section != "action" or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key == "When" and value == "PreTransaction":
+            when_pre = True
+        elif key == "Exec" and "snap-pac" in value:
+            execs_snap_pac = True
+    return when_pre and execs_snap_pac
+
+
+def pacman_hook_takes_snapshot() -> bool:
+    """True only for an active, unmasked snap-pac hook that runs before the transaction."""
+    for name, path in effective_hooks().items():
+        if "snap-pac" in name and _is_snap_pac_pre_hook(_hook_text(path)):
             return True
     return False
 
@@ -83,29 +136,25 @@ def detect_strategy() -> dict[str, Any]:
             "ok": False,
             "detail": "Snapper is not installed, so no system snapshot can be taken.",
         }
-    if not (_snapper_config_dir() / SNAPPER_CONFIG).is_file():
+    if not (SNAPPER_CONFIG_DIR / SNAPPER_CONFIG).is_file():
         return {
             "strategy": "unavailable",
             "ok": False,
             "detail": f"Snapper has no '{SNAPPER_CONFIG}' config, so a snapshot would capture nothing.",
         }
-    if omarchy_takes_snapshot():
-        return {
-            "strategy": "omarchy-managed",
-            "ok": True,
-            "detail": "Omarchy takes the pre-update snapshot itself. This app will not take a second one.",
-        }
     if pacman_hook_takes_snapshot():
         return {
             "strategy": "pacman-hook",
             "ok": True,
-            "detail": "A snap-pac pacman hook takes the pre-update snapshot.",
+            "detail": "An active snap-pac pacman hook takes the pre-update snapshot.",
         }
-    return {
-        "strategy": "osu-managed",
-        "ok": True,
-        "detail": "Omarchy does not take a snapshot here, so this app takes one before the update.",
-    }
+    detail = "This app takes a snapshot before the update and stops if it fails."
+    if omarchy_tries_snapshot():
+        detail = (
+            "Omarchy also tries a snapshot, but continues if it fails, "
+            "so this app takes its own before the update and stops if that fails."
+        )
+    return {"strategy": "osu-managed", "ok": True, "detail": detail}
 
 
 def create_snapshot() -> tuple[bool, str]:
