@@ -5,6 +5,7 @@ import stat
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -17,6 +18,7 @@ from osu.backup import create_backup, restore_config
 from osu.check import check_mise
 from osu.flow import approve, cancel, check_now, pause, tick
 from osu.paths import xdg_config_home
+from osu import snapshot
 from osu.runner import Result
 from osu.state import load_state
 
@@ -134,8 +136,17 @@ class FlowTests(unittest.TestCase):
             cfg = load()
             cfg["backup"]["require_snapshot"] = True
             cfg["wait"]["enabled"] = False
-            state = approve(cfg, assume_yes=True, dry_run=True)
+            # The stop must come from missing snapshot support, not from the
+            # host. Hide snapper so a machine that has it still takes this path.
+            real_which = snapshot.which
+            with mock.patch(
+                "osu.snapshot.which",
+                side_effect=lambda name: None if name == "snapper" else real_which(name),
+            ):
+                state = approve(cfg, assume_yes=True, dry_run=True)
             self.assertEqual(state["label"], "Stopped")
+            self.assertEqual(state["phase"], "failed")
+            self.assertIn("Snapper is not installed", state["detail"])
             self.assertFalse(state["retry_needed"])
 
     def test_expired_pause_restores_a_pending_retry(self) -> None:

@@ -33,6 +33,7 @@ BarWidget {
   property int settingsNoteStamp: 0
   property int noteStamp: 0
   property bool viewChanging: false
+  property int viewChangeToken: 0
 
   function close() {
     if (root.settingsNoteSeen)
@@ -263,20 +264,28 @@ BarWidget {
   }
 
   // A view switch can clamp the scroll for a moment before revealSettings()
-  // moves it, so nothing counts as seen until the switch has settled.
+  // moves it, so nothing counts as seen until the switch has settled. Each
+  // begin returns a token and only the newest one ends the hold, so an end
+  // queued by an earlier switch or reveal cannot cut a newer one short.
+  // Ends are queued as fresh closures because Qt.callLater merges repeated
+  // calls to the same function.
   function beginViewChange() {
+    root.viewChangeToken += 1
     root.viewChanging = true
+    return root.viewChangeToken
   }
 
-  function endViewChange() {
+  function endViewChange(token) {
+    if (token !== root.viewChangeToken)
+      return
     root.viewChanging = false
     root.markActionNoteSeen()
   }
 
-  function leaveView() {
+  function leaveView(token) {
     if (root.settingsNote !== "" && root.settingsNoteSeen)
       root.clearActionNote("settings")
-    Qt.callLater(root.endViewChange)
+    Qt.callLater(function() { root.endViewChange(token) })
   }
 
   function shownNoteKind() {
@@ -427,7 +436,7 @@ BarWidget {
   }
 
   function revealSettings() {
-    root.beginViewChange()
+    var token = root.beginViewChange()
     Qt.callLater(function() {
       if (root.popupOpen) {
         if (root.helpOpen)
@@ -437,7 +446,7 @@ BarWidget {
         else
           scroller.contentY = 0
       }
-      Qt.callLater(root.endViewChange)
+      Qt.callLater(function() { root.endViewChange(token) })
     })
   }
 
@@ -1506,11 +1515,11 @@ BarWidget {
           primary: true
           actionEnabled: root.canApprove()
           onClicked: {
-            root.beginViewChange()
+            var token = root.beginViewChange()
             root.settingsOpen = false
             root.helpOpen = false
             root.confirming = true
-            root.leaveView()
+            root.leaveView(token)
           }
         }
         Rectangle {
@@ -1524,11 +1533,11 @@ BarWidget {
           label: "Settings"
           chosen: root.settingsOpen
           onClicked: {
-            root.beginViewChange()
+            var token = root.beginViewChange()
             root.confirming = false
             root.helpOpen = false
             root.settingsOpen = !root.settingsOpen
-            root.leaveView()
+            root.leaveView(token)
           }
         }
         ActionButton {
@@ -1537,11 +1546,11 @@ BarWidget {
           label: "Help"
           chosen: root.helpOpen
           onClicked: {
-            root.beginViewChange()
+            var token = root.beginViewChange()
             root.confirming = false
             root.settingsOpen = false
             root.helpOpen = !root.helpOpen
-            root.leaveView()
+            root.leaveView(token)
           }
         }
         Rectangle {
@@ -2276,9 +2285,9 @@ BarWidget {
                 anchors.verticalCenter: parent.verticalCenter
                 label: "Back"
                 onClicked: {
-                  root.beginViewChange()
+                  var token = root.beginViewChange()
                   root.helpOpen = false
-                  root.leaveView()
+                  root.leaveView(token)
                 }
               }
             }
@@ -2400,9 +2409,9 @@ BarWidget {
               ActionButton {
                 label: "Back"
                 onClicked: {
-                  root.beginViewChange()
+                  var token = root.beginViewChange()
                   root.helpOpen = false
-                  root.leaveView()
+                  root.leaveView(token)
                 }
               }
             }

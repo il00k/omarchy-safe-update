@@ -181,6 +181,95 @@ def qml_function(source: str, name: str) -> str:
     raise AssertionError("unterminated function " + name)
 
 
+def click_handler(source: str, marker: str) -> str:
+    """Body of the first onClicked block after the marker line of a button."""
+    start = source.index(marker)
+    open_brace = source.index("{", source.index("onClicked: {", start))
+    depth = 0
+    for index in range(open_brace, len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[open_brace + 1 : index]
+    raise AssertionError("unterminated onClicked for " + label)
+
+
+def run_queued_view_scenario(steps: str) -> dict:
+    """Run the real view-switch code with Qt.callLater as a deduplicating queue.
+
+    Qt.callLater runs on a later event-loop turn and merges repeated calls to
+    the same function. Each pass() is one turn. Changing settingsOpen or
+    helpOpen clamps the scroll to the top for a moment, where the note is in
+    view, then fires the widget's change handlers as QML would.
+    """
+    source = WIDGET.read_text(encoding="utf-8")
+    names = NOTE_FUNCTIONS + ("revealSettings",)
+    functions = "\n".join(qml_function(source, name) for name in names)
+    binds = "\n".join("root.%s = %s;" % (name, name) for name in names)
+    clicks = {
+        "clickSettings": click_handler(source, 'label: "Settings"'),
+        "clickHelp": click_handler(source, 'label: "Help"'),
+        "clickApprove": click_handler(source, 'label: "Update / Approve"'),
+        "clickBack": click_handler(source, "id: helpBackBtn"),
+    }
+    handlers = "\n".join("function %s() {%s}" % item for item in clicks.items())
+    script = """
+let queue = [];
+const Qt = { callLater: function(fn) { if (queue.indexOf(fn) < 0) queue.push(fn); } };
+function pass() { const batch = queue; queue = []; batch.forEach(function(fn) { fn(); }); }
+function settle() {
+  for (let turn = 0; queue.length; turn++) {
+    if (turn > 20) throw new Error("callLater queue never drained");
+    pass();
+  }
+}
+// The note sits at the top of the pane. Settings and Help scroll past it.
+const scroller = { contentY: 0 };
+const settingsBlock = { y: 400 }, helpBlock = { y: 400 };
+const views = { settingsOpen: false, helpOpen: false };
+const root = {
+  popupOpen: true, confirming: false,
+  actionNote: "", actionNoteKind: "", actionNoteView: "", actionNoteStamp: 0,
+  settingsNote: "", settingsNoteFailed: false, settingsNoteSeen: true,
+  settingsNoteStamp: 0, noteStamp: 0, viewChanging: false, viewChangeToken: 0,
+  saveInFlight: false, saveQueue: [], draftSchedule: "",
+  noteInViewport: function() { return scroller.contentY < 100; },
+  canApprove: function() { return true; }, fitWindow: function() {},
+  refresh: function() {}, pumpSave: function() {}, bumpFitSession: function() {},
+};
+["settingsOpen", "helpOpen"].forEach(function(name) {
+  Object.defineProperty(root, name, {
+    get: function() { return views[name]; },
+    set: function(value) {
+      if (views[name] === value)
+        return;
+      views[name] = value;
+      scroller.contentY = 0;
+      Qt.callLater(root.markActionNoteSeen);
+      if (name === "settingsOpen" || root.popupOpen)
+        root.revealSettings();
+    },
+  });
+});
+%s
+%s
+%s
+function shown() { return root.showActionNote() ? root.shownNoteText() : ""; }
+function unseenFailure() {
+  root.saveInFlight = true;
+  root.finishSave(1);
+  settle();
+}
+const out = {};
+%s
+process.stdout.write(JSON.stringify(out));
+""" % (functions, binds, handlers, steps)
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
+
+
 def run_note_scenario(steps: str) -> dict:
     """Run the widget's real note functions under node with a stub root."""
     source = WIDGET.read_text(encoding="utf-8")
@@ -192,7 +281,7 @@ const root = {
   popupOpen: true, settingsOpen: false, helpOpen: false, confirming: false,
   actionNote: "", actionNoteKind: "", actionNoteView: "", actionNoteStamp: 0,
   settingsNote: "", settingsNoteFailed: false, settingsNoteSeen: true,
-  settingsNoteStamp: 0, noteStamp: 0, viewChanging: false,
+  settingsNoteStamp: 0, noteStamp: 0, viewChanging: false, viewChangeToken: 0,
   saveInFlight: false, saveQueue: [], draftSchedule: "",
   inView: true, noteInViewport: function() { return root.inView; },
   refresh: function() {}, pumpSave: function() {}, bumpFitSession: function() {},
@@ -200,7 +289,7 @@ const root = {
 %s
 %s
 function go(view, clampInView) {
-  root.beginViewChange();
+  const token = root.beginViewChange();
   root.settingsOpen = view === "settings";
   root.helpOpen = view === "help";
   if (clampInView !== undefined) {
@@ -210,7 +299,7 @@ function go(view, clampInView) {
     root.markActionNoteSeen();
     root.inView = settled;
   }
-  root.leaveView();
+  root.leaveView(token);
 }
 function shown() { return root.showActionNote() ? root.shownNoteText() : ""; }
 function save(code) { root.saveInFlight = true; root.finishSave(code); }
@@ -618,15 +707,69 @@ out.afterSeen = shown();
 
     def test_view_switches_hold_seen_marks_until_the_scroll_settles(self) -> None:
         source = WIDGET.read_text(encoding="utf-8")
-        handlers = re.findall(r"onClicked: \{([^{}]*root\.leaveView\(\)[^{}]*)\}", source)
+        handlers = re.findall(r"onClicked: \{([^{}]*root\.leaveView\(token\)[^{}]*)\}", source)
         self.assertEqual(len(handlers), 5)
         for body in handlers:
-            self.assertEqual(body.strip().splitlines()[0].strip(), "root.beginViewChange()")
+            self.assertEqual(body.strip().splitlines()[0].strip(), "var token = root.beginViewChange()")
         self.assertNotIn("onClicked: root.helpOpen = false", source)
+        self.assertNotIn("Qt.callLater(root.endViewChange)", source)
         reveal = qml_function(source, "revealSettings")
-        self.assertIn("root.beginViewChange()", reveal)
-        self.assertIn("Qt.callLater(root.endViewChange)", reveal)
+        self.assertIn("var token = root.beginViewChange()", reveal)
+        self.assertIn("root.endViewChange(token)", reveal)
         self.assertIn("root.viewChanging ||", qml_function(source, "markActionNoteSeen"))
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_queued_end_from_an_earlier_switch_does_not_end_a_newer_hold(self) -> None:
+        out = run_queued_view_scenario("""
+// A resize finishes on Settings and its reveal leaves an end queued.
+clickSettings();
+settle();
+unseenFailure();
+out.hiddenOnSettings = root.settingsNoteSeen;
+root.revealSettings();
+pass();
+clickHelp();
+settle();
+out.seenAfterRevealEnd = root.settingsNoteSeen;
+out.onHelp = shown();
+out.heldAfterHelp = root.viewChanging;
+
+// A switch whose own end is still queued, then another switch.
+clickSettings();
+pass();
+clickHelp();
+settle();
+out.seenAfterSwitchEnd = root.settingsNoteSeen;
+out.stillOnHelp = shown();
+
+// Leaving for Status lands with the note in view, so it counts as seen.
+clickBack();
+settle();
+out.seenOnStatus = root.settingsNoteSeen;
+out.heldOnStatus = root.viewChanging;
+clickSettings();
+settle();
+out.afterSeen = shown();
+
+// A switch that reveals nothing still ends its own hold.
+clickApprove();
+settle();
+clickApprove();
+out.heldDuringApprove = root.viewChanging;
+settle();
+out.heldAfterApprove = root.viewChanging;
+""")
+        self.assertFalse(out["hiddenOnSettings"])
+        self.assertFalse(out["seenAfterRevealEnd"])
+        self.assertEqual(out["onHelp"], "Settings were not saved.")
+        self.assertFalse(out["heldAfterHelp"])
+        self.assertFalse(out["seenAfterSwitchEnd"])
+        self.assertEqual(out["stillOnHelp"], "Settings were not saved.")
+        self.assertTrue(out["seenOnStatus"])
+        self.assertFalse(out["heldOnStatus"])
+        self.assertEqual(out["afterSeen"], "")
+        self.assertTrue(out["heldDuringApprove"])
+        self.assertFalse(out["heldAfterApprove"])
 
     def test_lint_rejects_commons_without_namespace_import(self) -> None:
         broken = """
