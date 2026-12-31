@@ -15,30 +15,33 @@ HELPER_PATH = Path("/usr/local/libexec/omarchy-safe-update-download")
 SUDOERS_PATH = Path("/etc/sudoers.d/omarchy-safe-update-download")
 
 
+SUDO = "/usr/bin/sudo"
+
+
 def trusted_helper() -> Path | None:
-    override = os.environ.get("OSU_DOWNLOAD_HELPER", "").strip()
-    path = Path(override) if override else HELPER_PATH
+    """The fixed helper path, only when it is a root-owned, non-writable regular file."""
+    path = HELPER_PATH
     try:
         info = path.lstat()
     except OSError:
         return None
-    if path.is_symlink() or not path.is_file():
+    if not stat.S_ISREG(info.st_mode):
         return None
     if (info.st_mode & 0o022) != 0 or (info.st_mode & 0o111) == 0:
         return None
-    if not override and info.st_uid != 0:
+    if info.st_uid != 0:
         return None
     return path
 
 
 def download_with_helper(*, dry_run: bool = False, runner: Runner = run) -> tuple[bool, str]:
-    helper = trusted_helper()
-    if helper is None:
+    if trusted_helper() is None:
         return False, "the optional download helper is not installed"
+    # Only the constant path ever reaches sudo, never a path from the environment.
+    argv = [SUDO, "-n", str(HELPER_PATH)]
     if dry_run:
-        return True, f"dry-run: would run sudo -n {helper}"
+        return True, f"dry-run: would run {' '.join(argv)}"
     # Background and timer runs must never prompt for a password.
-    argv = ["sudo", "-n", str(helper)]
     if runner is run:
         from osu.progress import feed_line
         from osu.runner import run_streaming
@@ -81,18 +84,18 @@ def install_helper(source: Path, *, assume_yes: bool = False) -> int:
             print("Helper was not installed.")
             return 1
     dest_dir = str(HELPER_PATH.parent)
-    code = run_passthrough(["sudo", "install", "-d", "-o", "root", "-g", "root", "-m", "0755", dest_dir])
+    code = run_passthrough([SUDO, "install", "-d", "-o", "root", "-g", "root", "-m", "0755", dest_dir])
     if code != 0:
         return code
     return run_passthrough(
-        ["sudo", "install", "-o", "root", "-g", "root", "-m", "0755", str(source), str(HELPER_PATH)]
+        [SUDO, "install", "-o", "root", "-g", "root", "-m", "0755", str(source), str(HELPER_PATH)]
     )
 
 
 def uninstall_helper() -> tuple[bool, str]:
     leftover = []
     if HELPER_PATH.exists() or HELPER_PATH.is_symlink():
-        result = run(["sudo", "-n", "rm", "-f", str(HELPER_PATH)], timeout=15)
+        result = run([SUDO, "-n", "rm", "-f", str(HELPER_PATH)], timeout=15)
         if result.ok and not HELPER_PATH.exists():
             pass
         else:

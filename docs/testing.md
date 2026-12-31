@@ -46,9 +46,9 @@ Use a real Omarchy laptop. Do not run these steps as root.
 5. Left-click the bar icon. Confirm the status popup opens and stays open until Close or Esc. It should list system and plugin updates by name, and offer Check now, Update / Approve, Settings, and Close.
 6. Right-click, or run `omarchy-safe-update cancel`, and confirm nothing was installed.
 7. If updates are waiting, run `omarchy-safe-update approve`, type `yes`, and type your password only in Omarchy's prompt.
-8. Confirm `omarchy update` ran, not a private pacman install.
+8. Confirm `omarchy update -y` ran, not a private pacman install, and that Omarchy did not ask a second time.
 9. Confirm health checks ran and the bar returned to gray if they passed.
-10. Run `omarchy-safe-update rollback` and confirm it prints snapshot steps and a config backup path.
+10. Run `omarchy-safe-update rollback` and confirm it prints Limine and systemd-boot snapshot steps, the snapshot number Omarchy took, and a config backup path.
 11. Unplug power if this is a laptop. Run a scheduled-style wait by approving or waiting for the timer, and confirm it waits on battery.
 12. Run `omarchy-safe-update pause 1d`, then `check`, and confirm the pause stays in place. Then `resume`.
 13. Edit the schedule, run `omarchy-safe-update timer apply`, and confirm `systemctl --user list-timers` shows the Safe Update timers.

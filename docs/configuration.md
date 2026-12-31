@@ -59,8 +59,8 @@ retry_minutes = 15
 | `snap` | `true` | Snap apps. After `omarchy update`, this app runs `snap refresh` if Snap is installed. |
 | `plugins` | `false` | Omarchy plugins. Off means notify only. On means also run `omarchy plugin update` after approval. |
 | `themes` | `false` | Omarchy themes. Off means notify only. On means also run `omarchy theme update` after approval. |
-| `firmware` | `false` | Firmware. This app never installs firmware, even when this is on. If firmware is waiting, it tells you to run `omarchy update firmware`. Firmware alone does not start `omarchy update`. |
-| `cleanup` | `false` | Orphan packages. Shown in status when on. Cleanup itself stays inside Omarchy's update. |
+| `firmware` | `false` | Firmware. This app never installs firmware, even when this is on. If firmware is waiting, it tells you to run `omarchy-update-firmware`. Firmware alone does not start `omarchy update`. |
+| `cleanup` | `false` | Shows the orphan package list in status when on. It does not turn orphan removal on or off: `omarchy update` always runs `omarchy-update-orphan-pkgs -y`, whatever this is set to. |
 | `extra_apps` | `false` | Reserved. Not used in this version. |
 | `self` | `false` | Reserved. This app does not update itself. |
 
@@ -126,7 +126,7 @@ end = "08:00"
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `keep` | `5` | How many `~/.config` backups to keep. Must be 1 to 30. |
-| `require_snapshot` | `true` | Stop the install if Omarchy snapshot support is missing. |
+| `require_snapshot` | `true` | Omarchy's `omarchy update` takes the snapshot; this app never does. When `true`, the install stops before it starts if Snapper, its `root` config, or `omarchy-snapshot` is missing. When `false`, the install goes ahead with a warning. Either way, status says afterwards whether a new snapshot was taken. |
 
 Example:
 
@@ -181,14 +181,16 @@ Port checks may only target this computer (`127.0.0.1`, `::1`, or `localhost`). 
 
 These settings change how status looks and how notices read. They do not change when updates install.
 
+Every option is off on a fresh install, so the default look follows your Omarchy theme. Status never relies on color alone: the bar text always shows a shape and words, and the status window and tooltip always use words. Turning an option on adds emphasis on top of that.
+
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `color_palette` | `"theme"` | `theme` follows your Omarchy theme colors. `colorblind-safe` uses blue, orange, and gray. More palettes can be added later. |
-| `status_text_labels` | `true` | Waybar can still show words. The Omarchy bar icon stays an icon, and the words stay in the tooltip and the status window. |
+| `status_text_labels` | `false` | Add the meaning of the color in words to the bar text, for example `(attention)`. Words are always shown in the tooltip and the status window. |
 | `high_contrast` | `false` | Draw the bar icon larger. The icon already uses the theme foreground color. |
-| `distinct_shapes` | `true` | Use a different shape for up to date, updates available, retry pending, and error. |
+| `distinct_shapes` | `false` | Use larger, bolder shapes in the bar text. Each state already has its own shape. |
 | `large_text` | `false` | Use larger text on the bar status. |
-| `plain_notifications` | `true` | Use plain sentences in desktop notices. Notices never rely on emoji alone. |
+| `plain_notifications` | `false` | Start desktop notices with "Safe Update:" and end them with a full stop. Notices never rely on emoji alone. |
 | `reduced_motion` | `false` | Do not pulse the icon while a check is running. |
 
 On current Omarchy, the bar widget also lists these look settings in the plugin settings when the shell shows them. The config file remains the lasting copy.
@@ -198,11 +200,11 @@ Example:
 ```toml
 [accessibility]
 color_palette = "theme"
-status_text_labels = true
+status_text_labels = false
 high_contrast = false
-distinct_shapes = true
+distinct_shapes = false
 large_text = false
-plain_notifications = true
+plain_notifications = false
 reduced_motion = false
 ```
 

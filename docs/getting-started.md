@@ -2,7 +2,7 @@
 
 Omarchy Safe Update watches for updates, tells you what is waiting, and installs only after you approve. Out of the box it is **notify-only**. It does not install anything until you say so.
 
-Installation always goes through Omarchy's own `omarchy update`. That keeps snapshots, boot checks, and restart prompts in place.
+Installation always goes through Omarchy's own `omarchy update -y` after your one approval here. That keeps Omarchy's snapshot, boot checks, and sudo prompt in place. Omarchy prints a "reboot later" note instead of a reboot prompt, so this app's health checks still run.
 
 ## What you need
 
@@ -29,7 +29,7 @@ The installer:
 - does not install the optional download helper
 - rescans the Omarchy plugin list and enables the bar widget, and prints the error if that fails
 - adds **Safe Update** to the app menu, with its own icon
-- adds a Hyprland rule so the status window floats and opens in the center of the screen
+- writes a Hyprland rule to `~/.config/hypr/omarchy-safe-update.lua` so the status window floats and opens in the center of the screen. It does not edit `hyprland.lua`, because `omarchy-refresh-hyprland` overwrites it. Add `require("hypr.omarchy-safe-update")` to `~/.config/hypr/hyprland.lua` yourself, and again after a refresh.
 
 After install, make sure `~/.local/bin` is on your path, then:
 
@@ -41,8 +41,6 @@ omarchy-safe-update check
 On current Omarchy, a **Safe Update** icon appears on the bar. See [Bar icon](bar-icon.md).
 
 You can also open **Safe Update** from the app menu (Super+Space). It opens the bar popup when the shell is running. Otherwise it opens a terminal menu.
-
-If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
 
 ## First check
 
@@ -64,7 +62,7 @@ When updates are ready:
 
 1. Click the bar icon, or run `omarchy-safe-update window`.
 2. Read the list. Choose **Update / Approve**, then **Confirm**.
-3. A terminal runs `omarchy update`. Type your password there if Omarchy asks.
+3. A terminal runs `omarchy update -y`. Type your password there if Omarchy asks.
 4. After Omarchy finishes, health checks run. If they pass, the bar goes gray.
 
 This app never stores your password.

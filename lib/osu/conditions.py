@@ -12,6 +12,11 @@ from osu.validate import valid_process
 
 Runner = Callable[..., Result]
 
+# Fixed sources for the wait conditions. Tests patch these module values;
+# production never takes them from the environment.
+POWER_SUPPLY_DIR = Path("/sys/class/power_supply")
+NMCLI_ARGV = ("nmcli", "-t", "-f", "GENERAL.METERED", "device", "show")
+
 
 def _read_text(path: Path) -> str:
     try:
@@ -22,7 +27,7 @@ def _read_text(path: Path) -> str:
 
 def battery_state(sys_root: Path | None = None) -> str:
     """Return ac, battery, none (desktop), or unknown."""
-    root = sys_root or Path(os.environ.get("OSU_POWER_SUPPLY_DIR", "/sys/class/power_supply"))
+    root = sys_root or POWER_SUPPLY_DIR
     if not root.is_dir():
         return "unknown"
     batteries = []
@@ -62,7 +67,7 @@ def on_battery(sys_root: Path | None = None) -> bool:
 
 
 def battery_percent(sys_root: Path | None = None) -> int | None:
-    root = sys_root or Path("/sys/class/power_supply")
+    root = sys_root or POWER_SUPPLY_DIR
     if not root.is_dir():
         return None
     values = []
@@ -79,19 +84,9 @@ def battery_percent(sys_root: Path | None = None) -> int | None:
 
 def metered_state(runner: Runner = run) -> str:
     """Return yes, no, or unknown. Unknown must block a scheduled download or install."""
-    env_flag = os.environ.get("OSU_METERED")
-    if env_flag is not None:
-        value = env_flag.strip().lower()
-        if value in {"1", "true", "yes"}:
-            return "yes"
-        if value in {"0", "false", "no"}:
-            return "no"
+    if not which(NMCLI_ARGV[0]):
         return "unknown"
-    override = os.environ.get("OSU_NMCLI")
-    argv = [override] if override else (["nmcli", "-t", "-f", "GENERAL.METERED", "device", "show"] if which("nmcli") else None)
-    if argv is None:
-        return "unknown"
-    result = runner(argv, timeout=8)
+    result = runner(list(NMCLI_ARGV), timeout=8)
     if not result.ok:
         return "unknown"
     saw_no = False
@@ -170,14 +165,9 @@ def evaluate_wait(
     *,
     runner: Runner = run,
     sys_root: Path | None = None,
-    disk_path: str = "/",
 ) -> list[str]:
     """Return human-readable reasons the install must wait. Empty means go."""
     reasons: list[str] = []
-    min_free = float(cfg["disk"]["min_free_gb"])
-    if disk_free_gb(disk_path) < min_free:
-        reasons.append(f"disk space is under {int(min_free)} GB")
-
     wait = cfg["wait"]
     if not wait.get("enabled", True):
         return reasons

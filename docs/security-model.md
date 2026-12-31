@@ -18,7 +18,8 @@ Do not open a public issue for a security problem. Use GitHub private vulnerabil
 ## What this app will not do
 
 - Install packages with pacman or yay on its own.
-- Pass `--noconfirm` to Omarchy. Current Omarchy accepts `omarchy update` and `omarchy update -y`. This app runs `omarchy update` so Omarchy's confirmation, snapshot, and boot checks stay in place.
+- Pass `--noconfirm` to Omarchy. This app runs `omarchy update -y` after your one approval here, so Omarchy does not ask a second time. Omarchy's own snapshot, boot-file checks, and sudo prompt stay in place.
+- Take a snapshot itself or run `snapper` as root. Omarchy takes the snapshot; this app only reads, without sudo, whether a new one appeared.
 - Store, log, or send your password.
 - Prompt for a password in a background job.
 - Offer a passwordless sudo rule for the whole update.
@@ -29,7 +30,7 @@ Do not open a public issue for a security problem. Use GitHub private vulnerabil
 
 Notify-only is the default. Nothing is installed until you approve on this computer. Phone approval is locked off.
 
-You type `yes` in a terminal on this computer. Then you type your password in Omarchy's prompt if Omarchy asks.
+You type `yes` in a terminal on this computer. That is the only approval: Omarchy's update runs with `-y`, so it does not ask again. Then you type your password in Omarchy's sudo prompt if Omarchy asks.
 
 An unused approval expires after `approval.expires_hours` (default 24). A later check, pause, or resume clears an old approval so it cannot start an install by surprise.
 
@@ -55,9 +56,11 @@ A sudoers line, if you add one, may grant passwordless access only to that helpe
 - Config backups skip unsafe archive paths and stay readable only by your user.
 - The config file is refused if it is a symlink.
 
-## Health checks
+## Health checks and logs
 
-Health checks only read status. They never stop or restart services. Port checks may only target this computer.
+Health checks only read status. They never stop or restart services. Port checks may only target this computer. The restart check reads `modules.builtin` ownership with `pacman -Qo`, Omarchy's `reboot-required` marker, and `/proc` for a replaced Hyprland binary.
+
+After the update, this app reads `/tmp/omarchy-update.log` and `/var/log/pacman.log`. It opens them without following symlinks, refuses a `/tmp/omarchy-update.log` that another user owns, reads at most 8 MiB, and never writes to either. The Omarchy update lock is tested with a shared, non-blocking `flock` and is never created, truncated, or written.
 
 ## Cancel
 

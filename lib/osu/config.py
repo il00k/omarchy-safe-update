@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from osu.news import UNSAFE_RE
 from osu.paths import config_file
 from osu.validate import valid_http_url, valid_name, valid_port, valid_process
 
@@ -61,6 +62,8 @@ DEFAULTS: dict[str, Any] = {
         "network": True,
         "display": True,
         "shell": True,
+        "audio": True,
+        "failed_units": True,
         "retry_seconds": 120,
         "checks": [],
     },
@@ -69,11 +72,11 @@ DEFAULTS: dict[str, Any] = {
     },
     "accessibility": {
         "color_palette": "theme",
-        "status_text_labels": True,
+        "status_text_labels": False,
         "high_contrast": False,
-        "distinct_shapes": True,
+        "distinct_shapes": False,
         "large_text": False,
-        "plain_notifications": True,
+        "plain_notifications": False,
         "reduced_motion": False,
     },
     "disk": {
@@ -90,6 +93,7 @@ DEFAULTS: dict[str, Any] = {
 
 ALLOWED_MODES = {"notify", "download", "approve"}
 ON_CALENDAR_RE = __import__("re").compile(r"^[A-Za-z0-9*: ,./_-]{3,80}$")
+RANDOMIZED_DELAY_RE = __import__("re").compile(r"[0-9]+[smhd]?")
 CATEGORY_KEYS = tuple(DEFAULTS["categories"].keys())
 
 
@@ -119,6 +123,20 @@ def _as_int(value: Any, name: str, minimum: int, maximum: int) -> int:
     if value < minimum or value > maximum:
         raise ConfigError(f"{name} must be between {minimum} and {maximum}")
     return value
+
+
+MAX_CHECK_NAME = 128
+
+
+def _check_label(value: Any, index: int) -> str:
+    """A health check's display name: printed to terminals and the bar, so plain text only."""
+    if not isinstance(value, str):
+        raise ConfigError(f"health.checks[{index}] name must be text")
+    if len(value) > MAX_CHECK_NAME:
+        raise ConfigError(f"health.checks[{index}] name is longer than {MAX_CHECK_NAME} characters")
+    if UNSAFE_RE.search(value):
+        raise ConfigError(f"health.checks[{index}] name contains control or bidi characters")
+    return value.strip()
 
 
 def _parse_hhmm(value: str, name: str) -> str:
@@ -182,6 +200,8 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
     health["network"] = _as_bool(health.get("network", True), "health.network")
     health["display"] = _as_bool(health.get("display", True), "health.display")
     health["shell"] = _as_bool(health.get("shell", True), "health.shell")
+    health["audio"] = _as_bool(health.get("audio", True), "health.audio")
+    health["failed_units"] = _as_bool(health.get("failed_units", True), "health.failed_units")
     health["retry_seconds"] = _as_int(
         health.get("retry_seconds", 120), "health.retry_seconds", 0, 600
     )
@@ -193,7 +213,7 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(item, dict):
             raise ConfigError(f"health.checks[{index}] must be a table")
         kind = item.get("type")
-        name = item.get("name", "")
+        name = _check_label(item.get("name", ""), index)
         required = bool(item.get("required", False))
         if kind == "service":
             if not isinstance(name, str) or not valid_name(name):
@@ -271,7 +291,7 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
         raise ConfigError("schedule.on_calendar is not a valid systemd calendar expression")
     schedule["on_calendar"] = calendar
     delay = schedule.get("randomized_delay", "15m")
-    if not isinstance(delay, str) or not delay or len(delay) > 16:
+    if not isinstance(delay, str) or len(delay) > 16 or not RANDOMIZED_DELAY_RE.fullmatch(delay):
         raise ConfigError("schedule.randomized_delay must be a short systemd time span")
     schedule["randomized_delay"] = delay
     schedule["retry_minutes"] = _as_int(

@@ -10,8 +10,8 @@ Color is not the only cue. Each state has its own shape.
 | --- | --- | --- |
 | Up to date | ● | Idle, paused, checking, notices only, or not checked yet. |
 | Updates available | ▲ | Updates are ready to approve. |
-| Retry pending | ◆ | A check or install is waiting, and it will be tried again. |
-| Error | ■ | A check failed, an install failed, or health checks need attention. |
+| Retry pending / Warnings | ◆ | A check or install is waiting to retry, or the last update finished with warnings. |
+| Error | ■ | A check failed, a package conflict or interrupted update needs attention, an install failed, or health checks failed. |
 
 The icon uses the theme's normal foreground color, the same token the other bar icons use. It does not use the muted color.
 
@@ -23,25 +23,30 @@ Left-click the icon to open the status window in the center of the screen. Drag 
 
 Opening **Settings** grows the window downward and keeps the top edge where you left it. The window moves up only when the bottom would leave the screen, and it stays below the bar.
 
-The installer adds a Hyprland window rule so that window floats and opens centered. The rule matches class `org.quickshell` and title `Omarchy Safe Update`. The uninstaller removes that rule.
+The installer writes `~/.config/hypr/omarchy-safe-update.lua` so that window can float and open centered. The rule matches class `org.quickshell` and title `Omarchy Safe Update`. It does not edit `hyprland.lua`, because `omarchy-refresh-hyprland` overwrites that file. Add `require("hypr.omarchy-safe-update")` to `~/.config/hypr/hyprland.lua` yourself, and again after a refresh. The uninstaller removes the rule file and that require line when they belong to this app.
 
 The window shows:
 
-- a status line: Up to date, Updates available, Plugin updates available, Retry pending, or Error, with the matching icon
+- a status line: Recovery needed, Action needed (blocking Arch news or a blocked pre-flight check), Post-update health failed, Finished with warnings, Health passed, Package conflict, Check failed, Checking, Retry pending, Updates available, Plugin updates available, Theme updates available, or Up to date, in that priority order, with the matching icon and a prominent **Reboot required** badge when kernel, microcode, firmware, or core system updates require a restart
 - the last check time in local time, such as Today 2:46 PM
-- pending system updates, by package name
+- **Interrupted-update recovery** card when an update stopped mid-way or left a pacman lock behind, showing live vs. stale lock status and `omarchy-safe-update recover` guidance (never auto-deleting `/var/lib/pacman/db.lck`)
+- **Arch news gate** cards: unread manual-intervention posts with title, date, summary, and **Acknowledge news** (`omarchy-safe-update ack-news`), a subtle confirmation row once acknowledged, or an offline warning banner when the feed cannot be reached
+- **Pre-flight checks** summary: compact pass chips (power, disk space, Omarchy update lock, pacman lock) and whether **Omarchy will snapshot first** (or a warning badge and setup steps when Snapper is not configured), or a clear list of failing/blocked checks with actionable reasons
+- **Post-update health** summary: passed check chips, any update warnings (such as mise/AUR issues or an unconfirmed snapshot), and `.pacnew` count, or failed units and URL/port/service check details with rollback guidance for both Limine (`omarchy snapshot restore`) and systemd-boot (`omarchy snapshot boot <N>` and `omarchy snapshot restore <N>`)
+- pending system and AUR updates with `old → new` versions, risk flags (kernel, GPU driver, init system, package manager, bootloader, etc.), and a **Reboot required** badge
 - pending plugin updates, by plugin name
 - pending theme updates, by theme name, when any are waiting
+- clean empty (up to date / not checked yet), check/status error (including package conflicts), and loading states that respect `reduced_motion`
 - **Check**
-- **Update / Approve**, with a confirm step
-- **Settings**: one mode choice among Notify only, Approve, and Download, plus the schedule time and the accessibility toggles
-- **Help** opens an in-panel guide. It explains the modes, the bar shapes, approval, and where the config and logs live. **Back** returns to the status view.
-- The left side holds Check, Update / Approve, Settings, Help, Close, and Quit. The right side shows real check, download, or install progress while something is running. When nothing is running, it shows the pending updates. Notify only shows **Not downloading**.
+- **Update / Approve**, with a confirm step. It stays off, with a one-line reason under it, while recovery is needed, blocking Arch news is unacknowledged, a pre-flight check blocks, the last update's health checks failed, a package conflict needs an interactive `omarchy update`, the last check failed, status is unavailable, or a check is running
+- **Settings**: one mode choice among Notify only, Approve, and Download, plus the schedule time and the accessibility toggles (all defaulting to off on a fresh install)
+- **Help** opens an in-panel guide. It explains the modes, safety gates and recovery, bar shapes, approval, accessibility, and where the config and logs live. **Back** returns to the status view.
+- The left side holds Check, Update / Approve, Settings, Help, Close, and Quit. The right side shows real check, download, or install progress while something is running. When nothing is running, it shows the safety-gate summaries and pending updates. Notify only shows **Not downloading**.
 - **Quit** and **Close**
 
 A failed settings save is shown in the popup. The schedule buttons move the check by one hour or 15 minutes and keep any weekday or other calendar constraint already in the schedule.
 
-Approving does not skip Omarchy's own update. After you confirm, a terminal opens and runs the approval path, which calls `omarchy update`. Type your password there if Omarchy asks.
+Approving does not skip Omarchy's own update. After you confirm, a terminal opens and runs the approval path, which calls `omarchy update -y`. Your confirmation is the only approval; Omarchy does not ask again. Omarchy takes its own pre-update Snapper snapshot first (Safe Update does not take a snapshot itself). Type your password there if Omarchy's sudo prompt asks. Firmware is never installed by Safe Update; run `omarchy-update-firmware` yourself when firmware is waiting.
 
 ## Clicks
 
@@ -53,18 +58,11 @@ Approving does not skip Omarchy's own update. After you confirm, a terminal open
 
 Hover the icon to read the state in words.
 
-## Waybar
-
-If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`. Left click opens the status window. Right click cancels. Middle click checks now.
-
-With the default theme palette, Waybar keeps the bar's own text color. With `colorblind-safe`, the stylesheet applies blue, orange, and gray.
-
 ## Status from a terminal
 
 ```bash
 omarchy-safe-update status
 omarchy-safe-update status --json
-omarchy-safe-update status --waybar
 omarchy-safe-update window
 ```
 

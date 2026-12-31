@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 import sys
 from pathlib import Path
 
 from osu import __version__, backup, flow, helper, snapshot, timer
 from osu.config import ConfigError, load
+from osu.news import safe_text
 from osu.paths import config_file
-from osu.state import load_state, public_status
+from osu.state import load_state, lock_held, public_status
+
+MAX_HISTORY_BYTES = 4 * 1024 * 1024
 
 
 def _cfg():
@@ -24,8 +29,12 @@ def _cfg():
 def cmd_status(args: argparse.Namespace) -> int:
     from osu.accessibility import bar_text, settings, tone_for
 
+    from osu import recovery
+
     state = load_state()
     status = public_status(state)
+    # Read-only: status never writes state, so look again for leftovers now.
+    status["recovery"] = recovery.detect(state, update_running=lock_held())
     try:
         look = settings(load())
     except Exception:
@@ -47,29 +56,22 @@ def cmd_status(args: argparse.Namespace) -> int:
     from osu.progress import load_progress
 
     status["progress"] = load_progress(mode=str(status.get("mode") or "notify"))
-    if args.waybar:
-        classes = [status["color"] if status["color"] in {"blue", "orange", "gray"} else "gray"]
-        classes.append(look["color_palette"])
-        if look["high_contrast"]:
-            classes.append("high-contrast")
-        if look["large_text"]:
-            classes.append("large-text")
-        payload = {
-            "text": status["bar_text"],
-            "class": " ".join(classes),
-            "tooltip": status["detail"] or status["label"],
-            "alt": status["phase"],
-        }
-        print(json.dumps(payload))
-        return 0
     if args.json:
         print(json.dumps(status, indent=2))
         return 0
-    print(f"{status['label']} [{status['color']}]")
+    print(f"{safe_text(status['label'])} [{safe_text(status['color'])}]")
     if status.get("detail"):
-        print(status["detail"])
+        print(safe_text(status["detail"]))
     if status.get("waiting_for"):
-        print("Waiting for: " + "; ".join(status["waiting_for"]))
+        print("Waiting for: " + "; ".join(safe_text(item) for item in status["waiting_for"]))
+    if status.get("snapshot_detail"):
+        print("Snapshot: " + safe_text(status["snapshot_detail"]))
+    for warning in status.get("update_warnings") or []:
+        print("Warning: " + safe_text(warning))
+    if status["recovery"]["detected"]:
+        print(safe_text(status["recovery"]["summary"]))
+        for step in status["recovery"]["steps"]:
+            print(f"  {safe_text(step)}")
     return 0
 
 
@@ -80,14 +82,24 @@ def cmd_tick(args: argparse.Namespace) -> int:
 
 def cmd_check(args: argparse.Namespace) -> int:
     state = flow.check_now(_cfg(), dry_run=args.dry_run)
-    print(state.get("label"))
-    print(state.get("detail"))
+    print(safe_text(state.get("label")))
+    print(safe_text(state.get("detail")))
     return 0 if state.get("phase") != "failed" else 1
 
 
 def cmd_approve(args: argparse.Namespace) -> int:
     state = flow.approve(_cfg(), assume_yes=args.yes, dry_run=args.dry_run)
     return 0 if state.get("phase") != "failed" else 1
+
+
+def cmd_recover(_args: argparse.Namespace) -> int:
+    code, _state = flow.recover()
+    return code
+
+
+def cmd_ack_news(args: argparse.Namespace) -> int:
+    code, _state = flow.acknowledge_news(assume_yes=args.yes, ids=args.ids)
+    return code
 
 
 def cmd_cancel(_args: argparse.Namespace) -> int:
@@ -116,14 +128,19 @@ def cmd_health(_args: argparse.Namespace) -> int:
     failed = 0
     for item in results:
         mark = "ok" if item.get("ok") else "FAIL"
-        print(f"{mark:4} {item['name']}: {item['detail']}")
+        print(f"{mark:4} {safe_text(item['name'])}: {safe_text(item['detail'])}")
         if not item.get("ok"):
             failed += 1
     return 1 if failed else 0
 
 
 def cmd_rollback(_args: argparse.Namespace) -> int:
-    print(snapshot.rollback_instructions())
+    from osu.state import load_state
+
+    last = load_state()
+    number = last.get("snapshot_number")
+    known = last.get("snapshot_taken") and isinstance(number, int) and not isinstance(number, bool)
+    print(snapshot.rollback_instructions(number if known else None))
     latest = backup.latest_backup()
     if latest:
         print(f"Latest ~/.config backup: {latest}")
@@ -152,10 +169,27 @@ def cmd_history(_args: argparse.Namespace) -> int:
     from osu.paths import history_file
 
     path = history_file()
-    if not path.is_file():
+    if path.is_symlink():
+        print(f"Refusing to read history through a symlink: {path}", file=sys.stderr)
+        return 1
+    try:
+        # O_NOFOLLOW closes the gap between the symlink check and the open.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
         print("No history yet.")
         return 0
-    print(path.read_text(encoding="utf-8"), end="")
+    except OSError as exc:
+        print(f"Could not read history: {exc.strerror or exc}", file=sys.stderr)
+        return 1
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            print(f"Refusing to read history that is not a regular file: {path}", file=sys.stderr)
+            return 1
+        data = handle.read(MAX_HISTORY_BYTES + 1)
+    text = data[:MAX_HISTORY_BYTES].decode("utf-8", "replace")
+    print("\n".join(safe_text(line) for line in text.splitlines()))
+    if len(data) > MAX_HISTORY_BYTES:
+        print(f"... history is longer than {MAX_HISTORY_BYTES // (1024 * 1024)} MiB; the rest is not shown.")
     return 0
 
 
@@ -283,13 +317,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = sub.add_parser("status", help="show current status")
     status.add_argument("--json", action="store_true")
-    status.add_argument("--waybar", action="store_true")
     status.set_defaults(func=cmd_status)
 
     approve = sub.add_parser("approve", help="approve and start the update")
     approve.add_argument("--yes", action="store_true", help="skip the typed confirmation")
     approve.add_argument("--dry-run", action="store_true")
     approve.set_defaults(func=cmd_approve)
+
+    recover = sub.add_parser("recover", help="explain and reset an interrupted update")
+    recover.set_defaults(func=cmd_recover)
+
+    ack_news = sub.add_parser("ack-news", help="acknowledge Arch news that needs manual intervention")
+    ack_news.add_argument("--yes", action="store_true", help="skip the typed confirmation")
+    ack_news.add_argument(
+        "--id",
+        dest="ids",
+        action="append",
+        metavar="POST_ID",
+        help="acknowledge only this post (repeatable); other blocking posts keep blocking",
+    )
+    ack_news.set_defaults(func=cmd_ack_news)
 
     cancel = sub.add_parser("cancel", help="cancel before installation starts")
     cancel.set_defaults(func=cmd_cancel)

@@ -21,6 +21,8 @@ BarWidget {
   property var statusData: null
   property bool popupOpen: false
   property bool confirming: false
+  property bool confirmingAckNews: false
+  property bool ackNewsRunning: false
   property bool settingsOpen: false
   property bool helpOpen: false
   property string actionNote: ""
@@ -40,6 +42,7 @@ BarWidget {
       root.clearActionNote("settings")
     root.popupOpen = false
     root.confirming = false
+    root.confirmingAckNews = false
     root.settingsOpen = false
     root.helpOpen = false
     root.restoreHelpAnchor = false
@@ -118,16 +121,57 @@ BarWidget {
     })
   }
 
+  // Headline priority: recovery, then anything that blocks approval, then the
+  // result of the last update's health checks, then check errors, and only
+  // then routine states. A plugin notice or a retry never hides a blocker.
   function statusTitle() {
-    if (root.checkRunning || (root.statusData && root.statusData.phase === "checking"))
-      return "Checking…"
+    if (root.isInitialLoading())
+      return "Loading status…"
+    if (root.hasRecovery())
+      return "Recovery needed"
+    if (root.hasBlockingNews() || root.preflightHasBlocking())
+      return "Action needed"
+    var data = root.statusData || {}
+    if (root.showHealthHeadline()) {
+      if (root.hasFailedHealth())
+        return "Post-update health failed"
+      if (root.isFinishedWithWarnings())
+        return "Finished with warnings"
+      return "Health passed"
+    }
     var state = root.iconState()
-    if (state === "error")
+    if (state === "error" && (data.label === "Check failed" || data.label === "Status unavailable"))
+      return data.label
+    if (root.checkRunning || data.phase === "checking")
+      return "Checking…"
+    if (data.phase === "preparing")
+      return "Preparing update…"
+    if (data.phase === "installing")
+      return "Installing updates…"
+    if (data.phase === "health")
+      return "Checking health…"
+    if (state === "error") {
+      if (data.label === "Status unavailable")
+        return "Status unavailable"
+      if (data.label === "Check failed")
+        return "Check failed"
+      if (data.label === "Needs attention")
+        return "Needs attention"
+      if (data.label === "Package conflict")
+        return "Package conflict"
+      if (data.label === "Interrupted")
+        return "Update interrupted"
+      if (data.label === "Stopped")
+        return "Update stopped"
       return "Error"
+    }
+    if (data.phase === "paused")
+      return "Paused"
+    if (root.isFinishedWithWarnings())
+      return "Finished with warnings"
     if (state === "retry")
       return "Retry pending"
     if (state === "updates") {
-      var data = root.statusData || {}
       var plugins = (data.categories && data.categories.plugins) ? data.categories.plugins : []
       var themes = (data.categories && data.categories.themes) ? data.categories.themes : []
       var installable = (data.package_count || 0) > 0 || data.phase === "ready" || data.phase === "installing" || data.phase === "health"
@@ -137,7 +181,9 @@ BarWidget {
         return "Theme updates available"
       return "Updates available"
     }
-    if (root.statusData && root.statusData.label === "Not checked yet")
+    if (data.label === "Check needed")
+      return "Check needed"
+    if (data.label === "Not checked yet" || !data.checked)
       return "Not checked yet"
     return "Up to date"
   }
@@ -320,6 +366,35 @@ BarWidget {
     return Commons.Color.accent
   }
 
+  function toneColor(kind) {
+    var cb = root.look().color_palette === "colorblind-safe"
+    if (kind === "danger" || kind === "error")
+      return cb ? root.colorblindVermillion : Commons.Color.urgent
+    if (kind === "warning" || kind === "warn")
+      return cb ? root.colorblindOrange : Commons.Color.warning
+    if (kind === "ok" || kind === "pass")
+      return cb ? root.colorblindTeal : Commons.Color.accent
+    if (kind === "info" || kind === "accent")
+      return cb ? root.colorblindBlue : Commons.Color.accent
+    return cb ? root.colorblindGray : root.secondaryTextColor()
+  }
+
+  function toneTextColor(kind) {
+    if (root.look().high_contrast)
+      return root.primaryTextColor()
+    return root.toneColor(kind)
+  }
+
+  // Larger text trims card padding a little so the first blockers stay
+  // above the fold.
+  function cardPadY() {
+    return root.look().large_text ? 8 : 11
+  }
+
+  function cardGap() {
+    return root.look().large_text ? 6 : 8
+  }
+
   function surfaceFill() {
     var fg = Commons.Color.foreground
     return Qt.rgba(fg.r, fg.g, fg.b, root.look().high_contrast ? 0.09 : 0.045)
@@ -354,10 +429,36 @@ BarWidget {
     return "Checks on schedule and notifies you without downloading or installing."
   }
 
+  // The hero follows the headline: anything that blocks approval reads as
+  // an error there, even while the bar icon still shows waiting updates.
+  function heroState() {
+    if (root.hasRecovery() || root.hasBlockingNews() || root.preflightHasBlocking() || root.healthFailureIsCurrent())
+      return "error"
+    if (root.isFinishedWithWarnings())
+      return "retry"
+    if (root.showHealthHeadline())
+      return "pass"
+    return root.iconState()
+  }
+
+  function heroGlyph() {
+    var state = root.heroState()
+    if (state === "error") return "■"
+    if (state === "retry") return "◆"
+    if (state === "updates") return "▲"
+    if (state === "pass") return "✓"
+    return "●"
+  }
+
   function statusColor() {
-    if (root.look().color_palette === "colorblind-safe")
-      return root.iconColor()
-    var state = root.iconState()
+    var state = root.heroState()
+    if (root.look().color_palette === "colorblind-safe") {
+      if (state === "error") return root.colorblindVermillion
+      if (state === "retry") return root.colorblindOrange
+      if (state === "updates") return root.colorblindBlue
+      if (state === "pass") return root.colorblindTeal
+      return root.colorblindGray
+    }
     if (state === "error")
       return Commons.Color.urgent
     if (state === "retry")
@@ -472,11 +573,15 @@ BarWidget {
       },
       {
         title: "Bar icon shapes and colors",
-        body: "The bar shows a shape, not a sentence. Hover the icon to read the state in words.\n\n● means up to date, paused, checking, notices only, or not checked yet.\n▲ means updates are available, including plugin or theme notices.\n◆ means a check or install is waiting and will be tried again.\n■ means a check failed, an install failed, or health checks need attention.\n\nBy default the icon uses the same foreground color as the other bar icons. Turn on Colorblind-safe accents in Settings if you also want blue for updates, orange for retry or error, and gray for up to date. The shapes stay the same either way."
+        body: "The bar shows a shape, not a sentence. Hover the icon to read the state in words.\n\n● means up to date, paused, checking, notices only, or not checked yet.\n▲ means updates are available, including plugin or theme notices.\n◆ means a check or install is waiting to retry, or the last update finished with warnings.\n■ means a check failed, a package conflict or interrupted update needs attention, an install failed, or health checks failed.\n\nBy default the icon uses the same foreground color as the other bar icons. Turn on Colorblind-safe accents in Settings if you also want blue for updates, orange for retry or warning, vermillion for error, and gray for up to date. The shapes stay the same either way."
       },
       {
         title: "When you approve an update",
-        body: "Choose Update / Approve, then choose the Confirm button. A terminal opens and runs the approval, which calls omarchy update. Type your password there if Omarchy asks. This app never stores your password.\n\nBefore the install, Safe Update backs up your config and checks that an Omarchy snapshot is available. After Omarchy finishes, it can update Flatpak and Snap, and plugins or themes if you turned those categories on. Then health checks run.\n\nFirmware is never installed by this app. If firmware is waiting, run omarchy update firmware yourself. You can cancel only before installation starts."
+        body: "Choose Update / Approve, then choose the Confirm button. A terminal opens and runs the approval, which calls omarchy update -y. Your confirmation here is the only approval; Omarchy does not ask again. Type your password there if Omarchy's sudo prompt asks. This app never stores your password.\n\nBefore the install, Safe Update backs up ~/.config and checks that Snapper and omarchy-snapshot are set up so Omarchy's own update can take its pre-update snapshot first. After Omarchy finishes, Safe Update checks whether a new snapshot was taken, updates Flatpak and Snap (plus plugins or themes if you turned those categories on), and runs health checks.\n\nFirmware is never installed by this app. If firmware is waiting, run omarchy-update-firmware yourself. You can cancel only before installation starts."
+      },
+      {
+        title: "Safety gates and recovery",
+        body: "Before downloading or installing, Safe Update runs safety checks:\n\nArch news gate: checks the Arch Linux news feed for recent posts requiring manual intervention. Blocking posts stop approval until you read them and choose Acknowledge news (or run omarchy-safe-update ack-news). If the feed cannot be reached, a warning banner is shown.\n\nPre-flight checks: checks AC/battery level, free disk space (including Omarchy's free-space gate), whether another Omarchy update lock is held, pacman lock state, and whether Snapper and omarchy-snapshot are configured.\n\nRisk flags and reboot badge: highlights kernel, GPU driver, init system, microcode, bootloader, and package-manager updates, and shows a Reboot required badge when a restart will be needed.\n\nSnapshots and post-update health: Safe Update never takes its own snapshot; omarchy update takes the pre-update Snapper snapshot first, and Safe Update verifies it afterwards, backs up ~/.config, and checks network, display, shell, audio, failed systemd units, and configured service, port, or URL checks. If an update finishes with mise/AUR warnings or an unconfirmed snapshot, it shows Finished with warnings. If health checks fail, roll back via the Limine boot menu (then omarchy snapshot restore) or on systemd-boot via omarchy snapshot boot <N> and omarchy snapshot restore <N>, or run omarchy-safe-update rollback.\n\nInterrupted-update recovery: if an update stopped mid-way or left a pacman lock behind, Safe Update reports whether the lock is live or stale and guides recovery with omarchy-safe-update recover. It never deletes /var/lib/pacman/db.lck automatically."
       },
       {
         title: "OmaKeel security check",
@@ -484,7 +589,7 @@ BarWidget {
       },
       {
         title: "Accessibility",
-        body: "Settings can turn on colorblind-safe accents, high contrast, reduced motion, larger text, and distinct shapes. Larger text makes the window text bigger. High contrast uses stronger text color and a bolder bar label. Reduced motion stops the checking pulse. Distinct shapes are on by default, so the state does not depend on color alone.\n\nThe config file can also keep plain notification sentences. The bar icon itself stays a shape."
+        body: "Every accessibility option starts off on a fresh install, so the default look follows your Omarchy theme. Status always shows both a shape and text labels, so it never relies on color alone.\n\nSettings can turn on colorblind-safe accents, high contrast, reduced motion, larger text, and distinct shapes. Larger text makes the window text bigger. High contrast uses stronger text color, stronger borders, and a bolder bar icon. Reduced motion stops checking pulses and animations. Distinct shapes uses larger, bolder shapes in plain status text.\n\nThe config file can also keep plain notification sentences. The bar icon itself stays a shape."
       },
       {
         title: "Config and logs",
@@ -581,8 +686,14 @@ BarWidget {
     }
   }
 
-  onSettingsOpenChanged: root.revealSettings()
+  onSettingsOpenChanged: {
+    if (root.settingsOpen)
+      root.confirmingAckNews = false
+    root.revealSettings()
+  }
   onHelpOpenChanged: {
+    if (root.helpOpen)
+      root.confirmingAckNews = false
     if (!root.popupOpen) {
       root.restoreHelpAnchor = false
       root.helpAnchorSaved = false
@@ -612,7 +723,7 @@ BarWidget {
     var fromStatus = (root.statusData && root.statusData.accessibility) ? root.statusData.accessibility : {
       color_palette: "theme",
       high_contrast: false,
-      distinct_shapes: true,
+      distinct_shapes: false,
       large_text: false,
       reduced_motion: false
     }
@@ -748,7 +859,7 @@ BarWidget {
     return [
       { glyph: "●", label: "Up to date", tint: cb ? root.colorblindGray : root.foregroundColor() },
       { glyph: "▲", label: "Updates", tint: cb ? root.colorblindBlue : Commons.Color.accent },
-      { glyph: "◆", label: "Retry", tint: cb ? root.colorblindOrange : Commons.Color.warning },
+      { glyph: "◆", label: "Retry / Warning", tint: cb ? root.colorblindOrange : Commons.Color.warning },
       { glyph: "■", label: "Error", tint: cb ? root.colorblindVermillion : Commons.Color.urgent }
     ]
   }
@@ -763,11 +874,11 @@ BarWidget {
     var data = root.statusData || {}
     var phase = data.phase || "idle"
     var label = data.label || ""
-    if (phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Needs attention" || label === "Status unavailable")
+    if (phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Needs attention" || label === "Status unavailable" || label === "Package conflict" || label === "Interrupted" || (data.recovery && data.recovery.detected))
       return "error"
     if (phase === "paused" || phase === "checking" || phase === "cancelled")
       return "current"
-    if (data.retry_needed || phase === "waiting")
+    if (data.retry_needed || phase === "waiting" || label === "Finished with warnings")
       return "retry"
     var categories = data.categories || {}
     var notices = (categories.plugins || []).length + (categories.themes || []).length
@@ -870,8 +981,830 @@ BarWidget {
   }
 
   function canApprove() {
+    return root.approveBlockedReason() === ""
+  }
+
+  // Why Update / Approve is off, in one short line. Empty means it is on.
+  // Every safety gate is checked before the phase, so a blocked state never
+  // reads as merely "nothing to approve".
+  function approveBlockedReason() {
+    var data = root.statusData
+    if (!data)
+      return "Loading status…"
+    if (root.hasRecovery())
+      return "Recover the interrupted update first."
+    if (data.label === "Status unavailable")
+      return "Status is unavailable. Choose Check to retry."
+    if (data.label === "Check failed")
+      return "The last check failed. Run Check again."
+    if (data.label === "Package conflict")
+      return "Package conflict needs an interactive terminal. Run omarchy update, then run Check again."
+    if (root.hasBlockingNews())
+      return "Read and acknowledge the Arch news first."
+    if (root.preflightHasBlocking())
+      return "Fix the blocked pre-flight checks first."
+    if (root.healthFailureIsCurrent())
+      return "Health checks failed. Review them, then check again."
+    if (root.checkRunning || data.phase === "checking")
+      return "Wait for the check to finish."
+    var phase = data.phase ? String(data.phase) : ""
+    if (phase === "ready" || phase === "waiting" || phase === "failed")
+      return ""
+    if (phase === "preparing" || phase === "installing" || phase === "health")
+      return "An update is already running."
+    return "No updates are ready to approve."
+  }
+
+  // Health results stay in status after an update, so they lead the
+  // headline only for the update that just ran: a failed install, or a
+  // finished one with nothing new waiting.
+  function showHealthHeadline() {
+    if (!root.hasHealthReport())
+      return false
+    var data = root.statusData || {}
+    var phase = data.phase || ""
+    if (root.healthFailureIsCurrent())
+      return true
+    if (phase !== "idle" && phase !== "done")
+      return false
+    if (root.pendingTotalCount() > 0 || !root.healthIsLatest())
+      return false
+    return true
+  }
+
+  // True when no check has run since the last update, so the health results
+  // describe the system as it is now.
+  function healthIsLatest() {
+    var data = root.statusData || {}
+    var updated = new Date(String(data.last_update_at || "")).getTime()
+    if (isNaN(updated))
+      return false
+    var checked = new Date(String(data.last_check || "")).getTime()
+    return isNaN(checked) || updated >= checked
+  }
+
+  // A failure that happened without running fresh post-update health checks
+  // (failed check, refused lock, missing backup, early-stop conflict, or an
+  // interrupted update) must not surface a previous update's health report or
+  // rollback snapshot.
+  function isUnrelatedFailure() {
+    var data = root.statusData || {}
+    var label = data.label || ""
+    if (root.hasRecovery() || label === "Interrupted")
+      return true
+    if (label === "Check failed" || label === "Status unavailable" || label === "Stopped" || label === "Failed")
+      return true
+    if (data.packages_changed === false)
+      return true
+    return false
+  }
+
+  // A health failure blocks approval until a new check has run: while the
+  // update that failed is still the latest thing that happened.
+  function healthFailureIsCurrent() {
+    if (!root.hasFailedHealth() || root.isUnrelatedFailure())
+      return false
+    var data = root.statusData || {}
+    return data.phase === "failed" || root.healthIsLatest()
+  }
+
+  function staleDuringCheck() {
+    return root.checkRunning || Boolean(root.statusData && root.statusData.phase === "checking")
+  }
+
+  function startCheck() {
+    if (root.checkRunning || checkProcess.running)
+      return
+    root.setActionNote("Checking…", "check")
+    root.checkRunning = true
+    root.checkAwaitingStatus = false
+    checkProcess.running = true
+  }
+
+  function isInitialLoading() {
+    return root.statusData === null
+  }
+
+  function isLoadingActivity() {
+    if (root.isInitialLoading() || root.checkRunning)
+      return true
     var phase = root.statusData && root.statusData.phase ? root.statusData.phase : ""
-    return phase === "ready" || phase === "waiting" || phase === "failed"
+    return phase === "checking" || phase === "preparing" || phase === "health"
+  }
+
+  function formatShortDate(raw) {
+    var text = raw ? String(raw) : ""
+    if (!text)
+      return ""
+    var parsed = new Date(text)
+    if (!isNaN(parsed.getTime()))
+      return Qt.formatDate(parsed, "MMM d, yyyy")
+    return text.length >= 10 ? text.substring(0, 10) : text
+  }
+
+  // Only Arch Linux news pages open from the window. The host is fixed by
+  // the pattern, so userinfo, other hosts, other schemes, whitespace and
+  // control characters are all refused.
+  readonly property string archNewsUrl: "https://archlinux.org/news/"
+
+  function safeExternalLink(raw) {
+    var link = raw ? String(raw) : ""
+    if (link.length === 0 || link.length > 300)
+      return ""
+    if (!/^https:\/\/(www\.)?archlinux\.org\/[\x21-\x7e]*$/.test(link))
+      return ""
+    return link
+  }
+
+  function openExternal(raw) {
+    var safeUrl = root.safeExternalLink(raw)
+    if (safeUrl)
+      Qt.openUrlExternally(safeUrl)
+  }
+
+  // A post id goes to ack-news as an argument, so it must be plain text that
+  // can never be read as an option.
+  function safeNewsId(raw) {
+    var id = (raw === undefined || raw === null) ? "" : String(raw)
+    if (id.length === 0 || id.length > 300 || id.charAt(0) === "-")
+      return ""
+    if (/[\x00-\x1f\x7f]/.test(id) || id.trim() !== id)
+      return ""
+    return id
+  }
+
+  // The ids of every blocking post shown in the panel, or [] when any shown
+  // post has no usable id: the window never acknowledges a post it did not
+  // show, and never acknowledges only part of what it showed.
+  function blockingNewsIds() {
+    var items = root.blockingNewsItems()
+    var ids = []
+    for (var i = 0; i < items.length; i++) {
+      var id = root.safeNewsId(items[i].id)
+      if (id === "")
+        return []
+      if (ids.indexOf(id) < 0)
+        ids.push(id)
+    }
+    return ids
+  }
+
+  function blockingNewsKey() {
+    var items = root.blockingNewsItems()
+    var raw = []
+    for (var i = 0; i < items.length; i++)
+      raw.push(JSON.stringify(items[i].id === undefined ? null : items[i].id))
+    return (root.hasBlockingNews() ? "1|" : "0|") + raw.join(",")
+  }
+
+  function ackNewsCommand(ids) {
+    var command = ["omarchy-safe-update", "ack-news", "--yes"]
+    for (var i = 0; i < ids.length; i++)
+      command.push("--id", ids[i])
+    return command
+  }
+
+  function canAckNews() {
+    return !root.ackNewsRunning && root.blockingNewsIds().length > 0
+  }
+
+  function ackNewsBlockedReason() {
+    if (root.blockingNewsItems().length === 0)
+      return "The post details did not load. Run Check, or read the news and run: omarchy-safe-update ack-news"
+    if (root.blockingNewsIds().length === 0)
+      return "A post here has no usable id. Read it, then run: omarchy-safe-update ack-news"
+    return ""
+  }
+
+  function startAckNews() {
+    var ids = root.blockingNewsIds()
+    root.confirmingAckNews = false
+    if (ids.length === 0 || root.ackNewsRunning)
+      return
+    ackNewsProcess.command = root.ackNewsCommand(ids)
+    root.ackNewsRunning = true
+    ackNewsProcess.running = true
+  }
+
+  property string lastBlockingNewsKey: ""
+
+  // A status reload that changes which posts block resets the confirm step,
+  // so Confirm only ever acknowledges the posts that were on screen.
+  function noteBlockingNewsChange() {
+    var key = root.blockingNewsKey()
+    if (key !== root.lastBlockingNewsKey)
+      root.confirmingAckNews = false
+    root.lastBlockingNewsKey = key
+  }
+
+  // --- Arch news gate ---
+  function archNewsItems() {
+    var data = root.statusData || {}
+    return (data.arch_news_items && data.arch_news_items.length) ? data.arch_news_items : []
+  }
+
+  function blockingNewsItems() {
+    var items = root.archNewsItems()
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && items[i].blocking)
+        out.push(items[i])
+    }
+    return out
+  }
+
+  function acknowledgedNewsItems() {
+    var items = root.archNewsItems()
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && items[i].acknowledged && !items[i].blocking)
+        out.push(items[i])
+    }
+    return out
+  }
+
+  function hasBlockingNews() {
+    var data = root.statusData || {}
+    return Boolean(data.arch_news_blocking) || root.blockingNewsItems().length > 0
+  }
+
+  function hasOfflineNews() {
+    var data = root.statusData || {}
+    return Boolean(data.arch_news_offline) || Boolean(data.arch_news_warning && String(data.arch_news_warning).trim() !== "")
+  }
+
+  function hasAcknowledgedNews() {
+    if (root.hasBlockingNews() || root.hasOfflineNews())
+      return false
+    if (root.acknowledgedNewsItems().length > 0)
+      return true
+    var data = root.statusData || {}
+    var ids = data.arch_news_acknowledged_ids || []
+    return ids.length > 0
+  }
+
+  function acknowledgedNewsSummary() {
+    var acked = root.acknowledgedNewsItems()
+    if (acked.length === 1 && acked[0].title)
+      return "Acknowledged: " + String(acked[0].title)
+    if (acked.length > 1)
+      return acked.length + " manual-intervention posts acknowledged"
+    var ids = (root.statusData && root.statusData.arch_news_acknowledged_ids) ? root.statusData.arch_news_acknowledged_ids : []
+    if (ids.length === 1)
+      return "1 Arch news post acknowledged"
+    if (ids.length > 1)
+      return ids.length + " Arch news posts acknowledged"
+    return "Arch news acknowledged"
+  }
+
+  function archNewsWarningText() {
+    var data = root.statusData || {}
+    if (data.arch_news_warning && String(data.arch_news_warning).trim() !== "")
+      return String(data.arch_news_warning)
+    return "Arch news could not be fetched while offline or unreachable. Review https://archlinux.org/news/ before updating."
+  }
+
+  // --- Pre-flight checks ---
+  function preflightItems() {
+    var data = root.statusData || {}
+    return (data.preflight && data.preflight.length) ? data.preflight : []
+  }
+
+  function preflightFailingItems() {
+    var items = root.preflightItems()
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && (!items[i].ok || items[i].blocking))
+        out.push(items[i])
+    }
+    return out
+  }
+
+  function preflightPassingItems() {
+    var items = root.preflightItems()
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && items[i].ok && !items[i].blocking)
+        out.push(items[i])
+    }
+    return out
+  }
+
+  function hasPreflight() {
+    return root.preflightItems().length > 0
+  }
+
+  function preflightHasBlocking() {
+    return root.preflightBlockingCount() > 0 || Boolean(root.statusData && root.statusData.preflight_ok === false)
+  }
+
+  function preflightExplicitBlocking() {
+    var items = root.preflightItems()
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && items[i].blocking)
+        return true
+    }
+    return false
+  }
+
+  // A row blocks when the backend says so. When preflight_ok is false but no
+  // row carries the flag, every failing row counts as blocking, so the
+  // header, the rows and the card tone always agree.
+  function preflightRowBlocking(item) {
+    if (!item)
+      return false
+    if (item.blocking)
+      return true
+    if (item.ok)
+      return false
+    return Boolean(root.statusData && root.statusData.preflight_ok === false) && !root.preflightExplicitBlocking()
+  }
+
+  function preflightBlockingCount() {
+    var items = root.preflightFailingItems()
+    var count = 0
+    for (var i = 0; i < items.length; i++) {
+      if (root.preflightRowBlocking(items[i]))
+        count += 1
+    }
+    return count
+  }
+
+  function preflightWarningCount() {
+    return root.preflightFailingItems().length - root.preflightBlockingCount()
+  }
+
+  function preflightHeaderBadges() {
+    if (root.preflightAllOk())
+      return [{ glyph: "✓", label: "All passed", tone: "ok" }]
+    var badges = []
+    var blocked = root.preflightBlockingCount()
+    var warnings = root.preflightWarningCount()
+    if (blocked > 0)
+      badges.push({ glyph: "■", label: blocked + " blocked", tone: "danger" })
+    else if (root.preflightHasBlocking())
+      badges.push({ glyph: "■", label: "Blocked", tone: "danger" })
+    if (warnings > 0)
+      badges.push({ glyph: "◆", label: warnings + (warnings === 1 ? " warning" : " warnings"), tone: "warning" })
+    return badges
+  }
+
+  // Passing rows as chips. A snapshot row is left out when the snapshot
+  // badge already shows, so the snapshot is reported once.
+  function preflightPassingChips() {
+    var items = root.preflightPassingItems()
+    var snapshotShown = root.snapshotBadgeInfo().visible
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      if (snapshotShown && String(items[i].name || "").indexOf("snapshot") === 0)
+        continue
+      out.push(items[i])
+    }
+    return out
+  }
+
+  function preflightAllOk() {
+    if (!root.hasPreflight())
+      return false
+    return !root.preflightHasBlocking() && root.preflightFailingItems().length === 0
+  }
+
+  function preflightLabel(name) {
+    var key = String(name || "")
+    if (key === "power") return "Power"
+    if (key === "disk") return "Disk space"
+    if (key === "omarchy_update_lock") return "Omarchy update lock"
+    if (key === "pacman_lock") return "Pacman lock"
+    if (key === "snapshot") return "System snapshot (Snapper)"
+    return key ? key.replace(/_/g, " ") : "Check"
+  }
+
+  function snapshotBadgeInfo() {
+    var data = root.statusData || {}
+    var strategy = data.snapshot_strategy ? String(data.snapshot_strategy) : ""
+    if (strategy === "omarchy")
+      return { visible: true, glyph: "✓", label: "Omarchy will snapshot first", tone: "ok" }
+    if (strategy === "unavailable")
+      return { visible: true, glyph: "■", label: "Snapper not configured", tone: "danger" }
+    if (strategy === "skipped") {
+      return {
+        visible: true,
+        glyph: "◆",
+        label: data.snapshot_configured === false ? "Snapshot off · not set up" : "Snapshot skipped",
+        tone: "warning"
+      }
+    }
+    return { visible: false, glyph: "", label: "", tone: "info" }
+  }
+
+  function snapshotTarget() {
+    var data = root.statusData || {}
+    var num = data.snapshot_number
+    if (num !== null && num !== undefined && /^\d+$/.test(String(num)) && parseInt(String(num), 10) > 0)
+      return String(num)
+    return "<N>"
+  }
+
+  // Matches _print_rollback(): only an explicit taken snapshot counts as
+  // available, "unknown" asks the user to check, and empty/falsy or
+  // "not_taken" means no pre-update snapshot was taken.
+  function rollbackSnapshotInfo() {
+    var data = root.statusData || {}
+    var raw = data.snapshot_status ? String(data.snapshot_status) : ""
+    if (Boolean(data.snapshot_taken) || raw === "taken") {
+      return {
+        status: "taken",
+        boot_entry_missing: Boolean(data.snapshot_boot_entry_missing)
+      }
+    }
+    if (raw === "unknown")
+      return { status: "unknown", boot_entry_missing: false }
+    return { status: "not_taken", boot_entry_missing: false }
+  }
+
+  // --- Pending updates, risk flags & reboot badge ---
+  function pendingItemsList() {
+    var data = root.statusData || {}
+    return (data.pending_items && data.pending_items.length) ? data.pending_items : []
+  }
+
+  function rebootRequired() {
+    var data = root.statusData || {}
+    if (data.reboot_needed)
+      return true
+    var items = root.pendingItemsList()
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && items[i].reboot_needed)
+        return true
+    }
+    return false
+  }
+
+  function riskTierRank(level) {
+    if (level === "high") return 0
+    if (level === "medium") return 1
+    return 2
+  }
+
+  function pendingPackageRows() {
+    var items = root.pendingItemsList()
+    var limit = 12
+    var rows = []
+    if (items.length > 0) {
+      var ordered = []
+      for (var i = 0; i < items.length; i++)
+        ordered.push({ idx: i, item: items[i] })
+      ordered.sort(function(a, b) {
+        var diff = root.riskTierRank(a.item.risk_level) - root.riskTierRank(b.item.risk_level)
+        return diff !== 0 ? diff : (a.idx - b.idx)
+      })
+      var shown = Math.min(ordered.length, limit)
+      for (var j = 0; j < shown; j++) {
+        var it = ordered[j].item
+        var oldV = it.old_version ? String(it.old_version) : ""
+        var newV = it.new_version ? String(it.new_version) : ""
+        var ver = (oldV && newV) ? (oldV + " → " + newV) : (newV || oldV)
+        var lvl = it.risk_level ? String(it.risk_level) : "low"
+        rows.push({
+          name: String(it.name || ""),
+          versionText: ver,
+          source: it.source ? String(it.source) : "system",
+          risky: Boolean(it.risky) || lvl === "high" || lvl === "medium",
+          risk_level: lvl,
+          risk_reason: it.risk_reason ? String(it.risk_reason) : "",
+          reboot_needed: Boolean(it.reboot_needed),
+          more: false
+        })
+      }
+      if (ordered.length > limit) {
+        rows.push({
+          name: "… and " + (ordered.length - limit) + " more",
+          versionText: "",
+          source: "",
+          risky: false,
+          risk_level: "low",
+          risk_reason: "",
+          reboot_needed: false,
+          more: true
+        })
+      }
+      return rows
+    }
+    var fallback = root.cardRows(root.systemItems())
+    for (var k = 0; k < fallback.length; k++) {
+      var row = fallback[k]
+      rows.push({
+        name: row.name,
+        versionText: row.detail ? row.detail.replace("->", "→") : "",
+        source: "system",
+        risky: false,
+        risk_level: "low",
+        risk_reason: "",
+        reboot_needed: false,
+        more: row.more
+      })
+    }
+    return rows
+  }
+
+  function pendingTotalCount() {
+    var structured = root.pendingItemsList().length
+    if (structured > 0)
+      return structured
+    return root.systemItems().length
+  }
+
+  function riskBadgeLabel(item) {
+    var lvl = item.risk_level === "high" ? "High" : (item.risk_level === "medium" ? "Medium" : "Low")
+    if (item.risk_reason)
+      return lvl + " · " + item.risk_reason
+    return lvl === "Low" ? "Low" : (lvl + " risk")
+  }
+
+  function riskBadgeGlyph(item) {
+    if (item.risk_level === "high") return "▲"
+    if (item.risk_level === "medium") return "◆"
+    return "●"
+  }
+
+  function riskBadgeTone(item) {
+    if (item.risk_level === "high") return "danger"
+    if (item.risk_level === "medium") return "warning"
+    return "neutral"
+  }
+
+  function extraCategorySummary() {
+    var cats = (root.statusData && root.statusData.categories) ? root.statusData.categories : {}
+    var bits = []
+    if (cats.mise && cats.mise.length) bits.push(cats.mise.length + " dev tool")
+    if (cats.flatpak && cats.flatpak.length) bits.push(cats.flatpak.length + " Flatpak")
+    if (cats.snap && cats.snap.length) bits.push(cats.snap.length + " Snap")
+    if (cats.firmware && cats.firmware.length) bits.push(cats.firmware.length + " firmware (separate)")
+    return bits.length ? ("Also pending: " + bits.join(", ")) : ""
+  }
+
+  // --- Post-update health check ---
+  function healthResults() {
+    var data = root.statusData || {}
+    return (data.health_results && data.health_results.length) ? data.health_results : []
+  }
+
+  function failedHealthResults() {
+    var items = root.healthResults()
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && !items[i].ok && !items[i].skipped)
+        out.push(items[i])
+    }
+    return out
+  }
+
+  function passedHealthResults() {
+    var items = root.healthResults()
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && (items[i].ok || items[i].skipped))
+        out.push(items[i])
+    }
+    return out
+  }
+
+  function failedUnitsList() {
+    var data = root.statusData || {}
+    return (data.failed_units && data.failed_units.length) ? data.failed_units : []
+  }
+
+  function pacnewFilesList() {
+    var data = root.statusData || {}
+    return (data.pacnew_files && data.pacnew_files.length) ? data.pacnew_files : []
+  }
+
+  // Failed units not already named by a failed health row, so a unit is
+  // listed once.
+  function extraFailedUnits() {
+    var units = root.failedUnitsList()
+    var failed = root.failedHealthResults()
+    var out = []
+    for (var i = 0; i < units.length; i++) {
+      var unit = String(units[i])
+      var named = false
+      for (var j = 0; j < failed.length && !named; j++) {
+        var row = failed[j] || {}
+        var rowUnits = row.units || []
+        for (var k = 0; k < rowUnits.length; k++) {
+          if (String(rowUnits[k]) === unit)
+            named = true
+        }
+        if (!named && String(row.detail || "").indexOf(unit) >= 0)
+          named = true
+      }
+      if (!named && out.indexOf(unit) < 0)
+        out.push(unit)
+    }
+    return out
+  }
+
+  function pacnewPreview() {
+    return root.pacnewFilesList().slice(0, 3).map(function(path) { return String(path) })
+  }
+
+  function pacnewSummary() {
+    var count = root.pacnewFilesList().length
+    if (count === 0)
+      return ""
+    return count + (count === 1 ? " .pacnew or .pacsave file" : " .pacnew or .pacsave files") + " in /etc to review"
+  }
+
+  function pacnewMoreText() {
+    var extra = root.pacnewFilesList().length - 3
+    return extra > 0 ? ("… and " + extra + " more") : ""
+  }
+
+  function hasHealthReport() {
+    return root.healthResults().length > 0 || root.failedUnitsList().length > 0
+  }
+
+  function updateWarningsList() {
+    var data = root.statusData || {}
+    var raw = data.update_warnings
+    if (!raw || !raw.length)
+      return []
+    var out = []
+    for (var i = 0; i < raw.length; i++) {
+      var text = String(raw[i] || "").trim()
+      if (text)
+        out.push(text)
+    }
+    return out
+  }
+
+  function hasUpdateWarnings() {
+    var data = root.statusData || {}
+    return data.label === "Finished with warnings" || root.updateWarningsList().length > 0
+  }
+
+  function isFinishedWithWarnings() {
+    var data = root.statusData || {}
+    var phase = data.phase || "idle"
+    return data.label === "Finished with warnings" && (phase === "idle" || phase === "done")
+  }
+
+  function hasFailedHealth() {
+    if (!root.hasHealthReport())
+      return false
+    return root.failedHealthResults().length > 0 || Boolean(root.statusData && root.statusData.label === "Needs attention")
+  }
+
+  function healthPassed() {
+    return root.hasHealthReport() && !root.hasFailedHealth()
+  }
+
+  function showHealthCard() {
+    if (root.hasUpdateWarnings() || root.showRollbackBox())
+      return true
+    if (!root.hasHealthReport() || root.isUnrelatedFailure())
+      return false
+    if (root.healthFailureIsCurrent())
+      return true
+    return root.healthIsLatest()
+  }
+
+  function showRollbackBox() {
+    if (root.isUnrelatedFailure())
+      return false
+    var data = root.statusData || {}
+    if (root.failedHealthResults().length > 0 && (data.phase === "failed" || root.healthIsLatest()))
+      return true
+    return data.phase === "failed"
+      && typeof data.update_exit_code === "number"
+      && data.update_exit_code !== 0
+      && data.packages_changed !== false
+      && root.healthIsLatest()
+  }
+
+  function healthCheckLabel(name) {
+    var key = String(name || "")
+    if (key === "network") return "Network"
+    if (key === "display") return "Display"
+    if (key === "shell") return "Omarchy shell"
+    if (key === "audio") return "Audio"
+    if (key === "failed_units") return "Systemd units"
+    return key ? key.replace(/_/g, " ") : "Check"
+  }
+
+  // --- Interrupted-update recovery ---
+  function recoveryInfo() {
+    var data = root.statusData || {}
+    var rec = data.recovery || {}
+    return {
+      detected: Boolean(rec.detected),
+      stuck_phase: rec.stuck_phase ? String(rec.stuck_phase) : "",
+      lock_present: Boolean(rec.lock_present),
+      pacman_running: Boolean(rec.pacman_running),
+      stale_lock: Boolean(rec.stale_lock),
+      summary: rec.summary ? String(rec.summary) : "",
+      steps: (rec.steps && rec.steps.length) ? rec.steps : []
+    }
+  }
+
+  function hasRecovery() {
+    var data = root.statusData || {}
+    return root.recoveryInfo().detected || data.label === "Interrupted"
+  }
+
+  function recoverySteps() {
+    var steps = root.recoveryInfo().steps
+    if (steps.length > 0)
+      return steps
+    return [
+      "Wait for any active pacman process to finish before touching /var/lib/pacman/db.lck",
+      "Finish the full upgrade with omarchy update, then verify packages with pacman -Dk",
+      "If the system misbehaves, roll back to Omarchy's pre-update snapshot: pick it from the Limine boot menu, then run omarchy snapshot restore; on systemd-boot run omarchy snapshot boot <N>, then omarchy snapshot restore <N>. Full steps: omarchy-safe-update rollback",
+      "Reset updater state with: omarchy-safe-update recover"
+    ]
+  }
+
+  function pacmanLockStatusText() {
+    var info = root.recoveryInfo()
+    if (info.pacman_running)
+      return "Pacman lock: live or unknown — do not remove"
+    if (info.stale_lock)
+      return "Pacman lock: stale (no pacman running)"
+    if (info.lock_present)
+      return "Pacman lock: present"
+    return "Pacman lock: clear"
+  }
+
+  function pacmanLockStatusGlyph() {
+    var info = root.recoveryInfo()
+    if (info.pacman_running) return "◆"
+    if (info.stale_lock) return "▲"
+    if (info.lock_present) return "◆"
+    return "✓"
+  }
+
+  function pacmanLockStatusTone() {
+    var info = root.recoveryInfo()
+    if (info.pacman_running) return "warning"
+    if (info.stale_lock) return "danger"
+    if (info.lock_present) return "warning"
+    return "ok"
+  }
+
+  // --- Empty and error states ---
+  function hasErrorState() {
+    var data = root.statusData || {}
+    var phase = data.phase || ""
+    var label = data.label || ""
+    return phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Status unavailable" || label === "Package conflict" || label === "Interrupted"
+  }
+
+  function showErrorCard() {
+    return root.hasErrorState() && !root.hasRecovery() && !root.healthFailureIsCurrent()
+  }
+
+  // The hero keeps one short line; the error card below carries the full
+  // message with Retry check, so the message is never shown twice.
+  function heroDetailText() {
+    var data = root.statusData || {}
+    if (root.showErrorCard()) {
+      if (data.label === "Package conflict")
+        return "Run omarchy update in a terminal to resolve it. Details are below."
+      return "Details and Retry check are below."
+    }
+    return data.detail ? String(data.detail) : ""
+  }
+
+  function errorStateTitle() {
+    var data = root.statusData || {}
+    var label = data.label ? String(data.label) : ""
+    if (label === "Status unavailable") return "Status unavailable"
+    if (label === "Check failed") return "Update check failed"
+    if (label === "Package conflict") return "Package conflict"
+    if (label === "Interrupted") return "Update interrupted"
+    if (label === "Stopped") return "Update stopped"
+    return "Update error"
+  }
+
+  function isCheckNeededEmpty() {
+    if (root.isInitialLoading() || root.checkRunning || root.hasRecovery() || root.hasBlockingNews() || root.hasErrorState())
+      return false
+    var data = root.statusData || {}
+    return (data.phase || "idle") === "idle" && data.label === "Check needed"
+  }
+
+  function isNotCheckedEmpty() {
+    if (root.isInitialLoading() || root.checkRunning || root.hasRecovery() || root.hasBlockingNews() || root.hasErrorState() || root.isCheckNeededEmpty())
+      return false
+    var data = root.statusData || {}
+    return (data.phase || "idle") === "idle" && !data.checked
+  }
+
+  function isUpToDateEmpty() {
+    if (root.isInitialLoading() || root.checkRunning || root.hasRecovery() || root.hasBlockingNews() || root.hasErrorState() || root.isCheckNeededEmpty() || root.isFinishedWithWarnings())
+      return false
+    var data = root.statusData || {}
+    return (data.phase || "idle") === "idle" && Boolean(data.checked) && root.pendingTotalCount() === 0 && root.pluginItems().length === 0 && !root.hasThemeUpdates()
   }
 
   property string draftSchedule: ""
@@ -1012,11 +1945,15 @@ BarWidget {
         }
         try {
           root.statusData = JSON.parse(text)
-          root.finishCheckStatus()
         } catch (err) {
           root.statusData = { label: "Status unavailable", phase: "failed", color: "orange", detail: "Could not read updater status.", packages: [], categories: {}, package_count: 0 }
-          root.finishCheckStatus()
         }
+        root.noteBlockingNewsChange()
+        root.finishCheckStatus()
+        // A reload that blocks approval drops a pending confirm, so it never
+        // comes back by itself once the block clears.
+        if (!root.canApprove())
+          root.confirming = false
       }
     }
     onRunningChanged: {
@@ -1066,6 +2003,33 @@ BarWidget {
   }
 
   Process {
+    id: ackNewsProcess
+    onExited: function(exitCode) {
+      if (!root.ackNewsRunning)
+        return
+      root.ackNewsRunning = false
+      if (exitCode === 0)
+        root.setActionNote("Arch news acknowledged.", "news")
+      else
+        root.setActionNote("Could not acknowledge Arch news. Run: omarchy-safe-update ack-news", "news")
+      root.refresh()
+    }
+    onRunningChanged: {
+      if (ackNewsProcess.running)
+        return
+      Qt.callLater(function() {
+        if (ackNewsProcess.running)
+          return
+        if (root.ackNewsRunning) {
+          root.ackNewsRunning = false
+          root.setActionNote("Could not acknowledge Arch news. Run: omarchy-safe-update ack-news", "news")
+          root.refresh()
+        }
+      })
+    }
+  }
+
+  Process {
     id: saveProcess
     property var pending: []
     command: pending.length ? pending : ["omarchy-safe-update", "status"]
@@ -1088,7 +2052,7 @@ BarWidget {
 
   SequentialAnimation {
     id: pulse
-    running: !root.look().reduced_motion && root.statusData && root.statusData.phase === "checking"
+    running: !root.look().reduced_motion && (root.checkRunning || (root.statusData && root.statusData.phase === "checking"))
     loops: Animation.Infinite
     NumberAnimation { target: root; property: "opacity"; from: 1; to: 0.55; duration: 700 }
     NumberAnimation { target: root; property: "opacity"; from: 0.55; to: 1; duration: 700 }
@@ -1132,20 +2096,27 @@ BarWidget {
     property bool actionEnabled: true
     property bool alignLeft: false
     property bool showCheck: false
+    // A text link: no inset, so its label lines up with the body text above.
+    property bool flushLeft: false
     signal clicked()
     readonly property color accentTone: root.accentColor()
     readonly property bool highContrast: root.look().high_contrast
-    readonly property real leftInset: action.alignLeft ? (action.chosen ? 14 : 12) : 12
-    readonly property real rightInset: 12
+    readonly property bool leftAligned: action.alignLeft || action.flushLeft
+    readonly property real leftInset: action.flushLeft ? 0 : (action.alignLeft ? (action.chosen ? 14 : 12) : 12)
+    readonly property real rightInset: action.flushLeft ? 2 : 12
     readonly property real checkExtra: checkGlyph.visible ? (Math.ceil(checkGlyph.implicitWidth) + labelRow.spacing) : 0
     readonly property real maxLabelWidth: Math.max(0, action.width - action.leftInset - action.rightInset - action.checkExtra)
-    implicitWidth: Math.max(88, Math.ceil(labelText.implicitWidth) + action.checkExtra + action.leftInset + action.rightInset + 4)
-    implicitHeight: Math.max(36, labelText.implicitHeight + 16)
+    implicitWidth: action.flushLeft
+      ? Math.ceil(labelText.implicitWidth) + action.checkExtra + action.rightInset
+      : Math.max(88, Math.ceil(labelText.implicitWidth) + action.checkExtra + action.leftInset + action.rightInset + 4)
+    implicitHeight: action.flushLeft ? Math.ceil(labelText.implicitHeight) + 8 : Math.max(36, labelText.implicitHeight + 16)
     clip: true
     radius: 8
     opacity: actionEnabled ? 1 : 0.42
     scale: actionMouse.pressed && action.actionEnabled && !root.look().reduced_motion ? 0.985 : 1
     color: {
+      if (action.flushLeft)
+        return "transparent"
       if (action.quiet)
         return actionMouse.containsMouse && actionEnabled ? Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.12) : "transparent"
       if (action.primary && actionEnabled)
@@ -1179,9 +2150,9 @@ BarWidget {
     Row {
       id: labelRow
       anchors.verticalCenter: parent.verticalCenter
-      anchors.left: action.alignLeft ? parent.left : undefined
-      anchors.leftMargin: action.alignLeft ? action.leftInset : 0
-      anchors.horizontalCenter: action.alignLeft ? undefined : parent.horizontalCenter
+      anchors.left: action.leftAligned ? parent.left : undefined
+      anchors.leftMargin: action.leftAligned ? action.leftInset : 0
+      anchors.horizontalCenter: action.leftAligned ? undefined : parent.horizontalCenter
       spacing: 6
       Text {
         id: checkGlyph
@@ -1199,11 +2170,11 @@ BarWidget {
         width: Math.min(Math.ceil(implicitWidth), action.maxLabelWidth)
         text: action.label
         textFormat: Text.PlainText
-        color: action.quiet ? root.secondaryTextColor() : root.primaryTextColor()
+        color: action.flushLeft ? root.toneTextColor("info") : (action.quiet ? root.secondaryTextColor() : root.primaryTextColor())
         font.family: Style.font.family
         font.pixelSize: root.bodySize()
         font.bold: (action.primary && action.actionEnabled) || action.chosen
-        font.underline: action.quiet && actionMouse.containsMouse && action.actionEnabled
+        font.underline: (action.flushLeft || (action.quiet && actionMouse.containsMouse)) && action.actionEnabled
         elide: Text.ElideRight
         anchors.verticalCenter: parent.verticalCenter
       }
@@ -1215,6 +2186,100 @@ BarWidget {
       cursorShape: action.actionEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
       enabled: action.actionEnabled
       onClicked: action.clicked()
+    }
+  }
+
+  component StatusBadge: Rectangle {
+    id: badge
+    property string glyph: ""
+    property string label: ""
+    property string tone: "info"
+    property real maxWidth: 0
+    readonly property color tint: root.toneColor(badge.tone)
+    readonly property bool highContrast: root.look().high_contrast
+    radius: 999
+    clip: true
+    readonly property real naturalWidth: Math.ceil((badgeGlyph.visible ? badgeGlyph.implicitWidth + 5 : 0) + badgeLabel.implicitWidth) + 16
+    implicitWidth: badge.maxWidth > 0 ? Math.min(naturalWidth, badge.maxWidth) : naturalWidth
+    implicitHeight: Math.max(badgeGlyph.visible ? badgeGlyph.implicitHeight : 0, badgeLabel.implicitHeight) + 6
+    width: implicitWidth
+    height: implicitHeight
+    color: Qt.rgba(tint.r, tint.g, tint.b, highContrast ? 0.26 : 0.14)
+    border.width: highContrast ? 1.5 : 1
+    border.color: Qt.rgba(tint.r, tint.g, tint.b, highContrast ? 0.90 : 0.55)
+    Text {
+      id: badgeGlyph
+      visible: badge.glyph !== ""
+      anchors.left: parent.left
+      anchors.leftMargin: 8
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: badge.glyph
+      color: badge.highContrast ? root.primaryTextColor() : badge.tint
+      font.family: Style.font.family
+      font.pixelSize: root.smallSize()
+      font.bold: true
+    }
+    Text {
+      id: badgeLabel
+      anchors.left: badgeGlyph.visible ? badgeGlyph.right : parent.left
+      anchors.leftMargin: badgeGlyph.visible ? 5 : 8
+      anchors.right: parent.right
+      anchors.rightMargin: 8
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: badge.label
+      color: root.primaryTextColor()
+      font.family: Style.font.family
+      font.pixelSize: root.smallSize()
+      font.bold: true
+      elide: Text.ElideRight
+    }
+  }
+
+  // One numbered step: a short sentence, then its command alone on a
+  // monospace line that never wraps (it elides instead).
+  component CommandStep: Column {
+    id: step
+    property int number: 1
+    property string text: ""
+    property string command: ""
+    width: parent ? parent.width : 0
+    spacing: 3
+    Text {
+      textFormat: Text.PlainText
+      text: step.number + ". " + step.text
+      color: root.primaryTextColor()
+      font.family: Style.font.family
+      font.pixelSize: root.smallSize()
+      lineHeight: 1.28
+      width: parent.width
+      wrapMode: Text.Wrap
+    }
+    Rectangle {
+      visible: step.command !== ""
+      x: 16
+      width: Math.min(parent.width - 16, Math.ceil(stepCommand.implicitWidth) + 16)
+      height: visible ? Math.ceil(stepCommand.implicitHeight) + 8 : 0
+      radius: 6
+      color: root.surfaceFill()
+      border.width: 1
+      border.color: root.surfaceBorder()
+      Text {
+        id: stepCommand
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: step.command
+        color: root.primaryTextColor()
+        font.family: "monospace"
+        font.pixelSize: root.smallSize()
+        wrapMode: Text.NoWrap
+        elide: Text.ElideRight
+      }
     }
   }
 
@@ -1230,7 +2295,7 @@ BarWidget {
     color: root.surfaceFill()
     border.width: root.look().high_contrast ? 1.5 : 1
     border.color: root.surfaceBorder()
-    implicitHeight: cardColumn.implicitHeight + 22
+    implicitHeight: cardColumn.implicitHeight + root.cardPadY() * 2
     height: visible ? implicitHeight : 0
     Column {
       id: cardColumn
@@ -1239,7 +2304,7 @@ BarWidget {
       anchors.top: parent.top
       anchors.leftMargin: 14
       anchors.rightMargin: 14
-      anchors.topMargin: 11
+      anchors.topMargin: root.cardPadY()
       spacing: 8
       Item {
         width: parent.width
@@ -1259,30 +2324,13 @@ BarWidget {
           font.bold: true
           elide: Text.ElideRight
         }
-        Rectangle {
+        StatusBadge {
           id: countBadge
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          radius: 999
-          implicitWidth: countText.implicitWidth + 14
-          implicitHeight: countText.implicitHeight + 6
-          width: implicitWidth
-          height: implicitHeight
-          color: card.hasItems
-            ? Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.28 : 0.16)
-            : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, root.look().high_contrast ? 0.14 : 0.07)
-          border.width: 1
-          border.color: card.hasItems ? root.accentColor() : root.surfaceBorder()
-          Text {
-            id: countText
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: card.hasItems ? (card.items.length + " waiting") : "None"
-            color: card.hasItems ? (root.look().high_contrast ? root.primaryTextColor() : root.accentColor()) : root.secondaryTextColor()
-            font.family: Style.font.family
-            font.pixelSize: root.smallSize()
-            font.bold: card.hasItems
-          }
+          glyph: card.hasItems ? "▲" : "●"
+          label: card.hasItems ? (card.items.length + " waiting") : "None"
+          tone: card.hasItems ? "info" : "neutral"
         }
       }
       Rectangle {
@@ -1410,13 +2458,25 @@ BarWidget {
           anchors.leftMargin: 18
           anchors.verticalCenter: parent.verticalCenter
           spacing: 12
-          Image {
-            source: Qt.resolvedUrl("omarchy-safe-update.svg")
-            width: 32
-            height: 32
+          // The logo keeps a rounded tile with a visible edge in every
+          // look, so it never melts into a dark or high-contrast header.
+          Rectangle {
+            id: logoTile
+            width: 36
+            height: 36
+            radius: 9
             anchors.verticalCenter: parent.verticalCenter
-            sourceSize.width: 32
-            sourceSize.height: 32
+            color: "#1f2933"
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: root.surfaceBorder()
+            Image {
+              anchors.centerIn: parent
+              source: Qt.resolvedUrl("omarchy-safe-update.svg")
+              width: 32
+              height: 32
+              sourceSize.width: 32
+              sourceSize.height: 32
+            }
           }
           Text {
             textFormat: Text.PlainText
@@ -1495,20 +2555,25 @@ BarWidget {
         anchors.leftMargin: 16
         anchors.topMargin: 14
         anchors.bottomMargin: 16
-        width: 196
+        // Grows with Larger text so "Update / Approve" never clips.
+        width: Math.min(260, Math.max(196, Math.ceil(approveLabelMeasure.advanceWidth) + 44))
         spacing: 8
+        TextMetrics {
+          id: approveLabelMeasure
+          font.family: Style.font.family
+          font.pixelSize: root.bodySize()
+          font.bold: true
+          text: "Update / Approve"
+        }
         ActionButton {
           width: parent.width
           alignLeft: true
-          label: "Check"
-          onClicked: {
-            root.setActionNote("Checking…", "check")
-            root.checkRunning = true
-            root.checkAwaitingStatus = false
-            checkProcess.running = true
-          }
+          label: root.staleDuringCheck() ? "Checking…" : "Check"
+          actionEnabled: !root.staleDuringCheck()
+          onClicked: root.startCheck()
         }
         ActionButton {
+          id: approveButton
           width: parent.width
           alignLeft: true
           label: "Update / Approve"
@@ -1521,6 +2586,19 @@ BarWidget {
             root.confirming = true
             root.leaveView(token)
           }
+        }
+        Text {
+          id: approveReasonText
+          visible: !root.canApprove()
+          width: parent.width
+          leftPadding: 4
+          textFormat: Text.PlainText
+          text: root.approveBlockedReason()
+          color: root.secondaryTextColor()
+          font.family: Style.font.family
+          font.pixelSize: root.smallSize()
+          lineHeight: 1.2
+          wrapMode: Text.Wrap
         }
         Rectangle {
           width: parent.width
@@ -1614,7 +2692,7 @@ BarWidget {
         Column {
           id: column
           width: scroller.width
-          spacing: 10
+          spacing: root.look().large_text ? 8 : 10
 
           Rectangle {
             id: statusHero
@@ -1623,7 +2701,9 @@ BarWidget {
             radius: 10
             color: root.surfaceFill()
             border.width: root.look().high_contrast ? 1.5 : 1
-            border.color: root.look().high_contrast ? root.surfaceBorder() : Qt.rgba(root.statusColor().r, root.statusColor().g, root.statusColor().b, 0.34)
+            // One tinted edge plus the rail; high contrast strengthens the
+            // tint instead of adding a second grey border.
+            border.color: Qt.rgba(root.statusColor().r, root.statusColor().g, root.statusColor().b, root.look().high_contrast ? 0.80 : 0.34)
             implicitHeight: heroColumn.implicitHeight + 20
             height: visible ? implicitHeight : 0
 
@@ -1653,13 +2733,21 @@ BarWidget {
                 width: parent.width
                 spacing: 10
                 Text {
+                  id: heroGlyph
                   textFormat: Text.PlainText
-                  text: root.iconGlyph()
+                  text: root.heroGlyph()
                   color: root.statusColor()
                   font.family: Style.font.family
                   font.pixelSize: root.titleSize()
                   font.bold: true
                   anchors.verticalCenter: parent.verticalCenter
+                  SequentialAnimation on opacity {
+                    running: !root.look().reduced_motion && root.isLoadingActivity()
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 1.0; to: 0.35; duration: 650 }
+                    NumberAnimation { from: 0.35; to: 1.0; duration: 650 }
+                    onStopped: heroGlyph.opacity = 1.0
+                  }
                 }
                 Text {
                   textFormat: Text.PlainText
@@ -1674,6 +2762,28 @@ BarWidget {
                 }
               }
 
+              Flow {
+                visible: root.rebootRequired() || root.isLoadingActivity()
+                width: parent.width
+                spacing: 6
+                StatusBadge {
+                  id: heroRebootBadge
+                  visible: root.rebootRequired()
+                  glyph: "!"
+                  label: "Reboot required"
+                  tone: "warning"
+                  maxWidth: parent.width
+                }
+                StatusBadge {
+                  id: heroLoadingBadge
+                  visible: root.isLoadingActivity()
+                  glyph: "●"
+                  label: root.isInitialLoading() ? "Loading" : "Working"
+                  tone: "info"
+                  maxWidth: parent.width
+                }
+              }
+
               Text {
                 textFormat: Text.PlainText
                 text: root.lastCheckedText()
@@ -1685,9 +2795,9 @@ BarWidget {
               }
 
               Text {
-                visible: Boolean(root.statusData && root.statusData.detail)
+                visible: root.heroDetailText() !== ""
                 textFormat: Text.PlainText
-                text: root.statusData && root.statusData.detail ? root.statusData.detail : ""
+                text: root.heroDetailText()
                 color: root.primaryTextColor()
                 font.family: Style.font.family
                 font.pixelSize: root.bodySize()
@@ -1699,7 +2809,7 @@ BarWidget {
           }
 
           Rectangle {
-            visible: root.confirming && !root.settingsOpen && !root.helpOpen
+            visible: root.confirming && root.canApprove() && !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
             color: Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.16 : 0.09)
@@ -1716,7 +2826,7 @@ BarWidget {
               spacing: 10
               Text {
                 textFormat: Text.PlainText
-                text: "Approve these updates? Omarchy will ask for your password in its own window."
+                text: "Approve these updates? Your confirmation is the only approval; Omarchy will ask for your password in its own window."
                 color: root.primaryTextColor()
                 font.family: Style.font.family
                 font.pixelSize: root.bodySize()
@@ -1725,19 +2835,1139 @@ BarWidget {
                 width: parent.width
                 wrapMode: Text.Wrap
               }
+              Text {
+                visible: root.rebootRequired()
+                textFormat: Text.PlainText
+                text: "! A restart will be needed after this update finishes."
+                color: root.toneTextColor("warning")
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                font.bold: true
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
               Row {
                 spacing: 8
                 ActionButton {
                   label: "Confirm"
                   primary: true
+                  actionEnabled: root.canApprove()
                   onClicked: {
                     root.confirming = false
+                    if (!root.canApprove())
+                      return
                     approveProcess.running = true
                   }
                 }
                 ActionButton {
                   label: "Back"
                   onClicked: root.confirming = false
+                }
+              }
+            }
+          }
+
+          // --- Interrupted-update recovery card ---
+          Rectangle {
+            id: recoveryCard
+            visible: root.hasRecovery() && !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            readonly property color cardTone: root.toneColor("danger")
+            color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.16 : 0.08)
+            border.width: root.look().high_contrast ? 2 : 1
+            border.color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.90 : 0.55)
+            implicitHeight: recoveryColumn.implicitHeight + root.cardPadY() * 2
+            height: visible ? implicitHeight : 0
+
+            Rectangle {
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 10
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 10
+              width: 3
+              radius: 2
+              color: recoveryCard.cardTone
+            }
+
+            Column {
+              id: recoveryColumn
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: 18
+              anchors.rightMargin: 14
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
+
+              Flow {
+                width: parent.width
+                spacing: 8
+                Text {
+                  textFormat: Text.PlainText
+                  text: "■ Interrupted update — recovery needed"
+                  color: root.toneTextColor("danger")
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                  width: Math.min(Math.ceil(implicitWidth), parent.width)
+                  wrapMode: Text.Wrap
+                }
+                StatusBadge {
+                  visible: root.recoveryInfo().stuck_phase !== ""
+                  glyph: "!"
+                  label: "Stopped in " + root.recoveryInfo().stuck_phase
+                  tone: "danger"
+                  maxWidth: parent.width
+                }
+              }
+
+              Flow {
+                width: parent.width
+                spacing: 6
+                StatusBadge {
+                  id: pacmanLockBadge
+                  glyph: root.pacmanLockStatusGlyph()
+                  label: root.pacmanLockStatusText()
+                  tone: root.pacmanLockStatusTone()
+                  maxWidth: parent.width
+                }
+              }
+
+              Text {
+                visible: root.recoveryInfo().summary !== ""
+                textFormat: Text.PlainText
+                text: root.recoveryInfo().summary
+                color: root.primaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                lineHeight: 1.3
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
+              Rectangle {
+                width: parent.width
+                height: 1
+                color: root.dividerColor()
+              }
+
+              Column {
+                width: parent.width
+                spacing: 5
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Safe recovery steps"
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  font.bold: true
+                  width: parent.width
+                }
+                Repeater {
+                  model: root.recoverySteps()
+                  Text {
+                    textFormat: Text.PlainText
+                    text: (index + 1) + ". " + String(modelData)
+                    color: root.primaryTextColor()
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    lineHeight: 1.32
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                }
+              }
+
+              Rectangle {
+                width: parent.width
+                radius: 8
+                color: root.subtleSurfaceFill()
+                border.width: 1
+                border.color: root.surfaceBorder()
+                implicitHeight: recoveryGuardText.implicitHeight + 14
+                height: implicitHeight
+                Text {
+                  id: recoveryGuardText
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  anchors.leftMargin: 10
+                  anchors.rightMargin: 10
+                  textFormat: Text.PlainText
+                  text: "Safe Update never deletes /var/lib/pacman/db.lck automatically. Check whether pacman is running first, then run omarchy-safe-update recover in a terminal."
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  lineHeight: 1.28
+                  wrapMode: Text.Wrap
+                }
+              }
+            }
+          }
+
+          // --- Check / status error state card ---
+          Rectangle {
+            id: errorStateCard
+            visible: root.showErrorCard() && !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            readonly property color cardTone: root.toneColor("danger")
+            color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.14 : 0.07)
+            border.width: root.look().high_contrast ? 2 : 1
+            border.color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.85 : 0.50)
+            implicitHeight: errorStateCol.implicitHeight + root.cardPadY() * 2
+            height: visible ? implicitHeight : 0
+
+            Rectangle {
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 10
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 10
+              width: 3
+              radius: 2
+              color: errorStateCard.cardTone
+            }
+
+            Column {
+              id: errorStateCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: 18
+              anchors.rightMargin: 14
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
+
+              Flow {
+                width: parent.width
+                spacing: 8
+                StatusBadge {
+                  glyph: "■"
+                  label: root.errorStateTitle()
+                  tone: "danger"
+                  maxWidth: parent.width
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: (root.statusData && root.statusData.detail)
+                  ? String(root.statusData.detail)
+                  : ((root.statusData && root.statusData.label === "Package conflict")
+                      ? "A package conflict stopped the update. Run omarchy update in a terminal so pacman can ask which package to keep."
+                      : "The updater reported an error.")
+                color: root.primaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                lineHeight: 1.3
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
+              CommandStep {
+                visible: Boolean(root.statusData && root.statusData.label === "Package conflict")
+                number: 1
+                text: "Run Omarchy's update interactively in a terminal so pacman can ask which package to keep:"
+                command: "omarchy update"
+              }
+
+              Flow {
+                width: parent.width
+                spacing: 8
+                ActionButton {
+                  label: "Retry check"
+                  primary: true
+                  actionEnabled: !root.checkRunning
+                  onClicked: root.startCheck()
+                }
+              }
+            }
+          }
+
+          // --- Arch news gate: blocking manual-intervention posts ---
+          Rectangle {
+            id: archNewsBlockingCard
+            visible: root.hasBlockingNews() && !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            readonly property color cardTone: root.toneColor("danger")
+            color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.16 : 0.08)
+            border.width: root.look().high_contrast ? 2 : 1
+            border.color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.90 : 0.55)
+            implicitHeight: archNewsBlockCol.implicitHeight + root.cardPadY() * 2
+            height: visible ? implicitHeight : 0
+
+            Rectangle {
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 10
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 10
+              width: 3
+              radius: 2
+              color: archNewsBlockingCard.cardTone
+            }
+
+            Column {
+              id: archNewsBlockCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: 18
+              anchors.rightMargin: 14
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
+
+              Flow {
+                width: parent.width
+                spacing: 8
+                Text {
+                  textFormat: Text.PlainText
+                  text: "■ Arch news gate"
+                  color: root.toneTextColor("danger")
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                  width: Math.min(Math.ceil(implicitWidth), parent.width)
+                  wrapMode: Text.Wrap
+                }
+                StatusBadge {
+                  glyph: "!"
+                  label: root.blockingNewsItems().length > 0
+                    ? (root.blockingNewsItems().length + " manual intervention")
+                    : "Manual intervention"
+                  tone: "danger"
+                  maxWidth: parent.width
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.blockingNewsItems().length > 0
+                  ? "Approval is paused until you read these Arch Linux news posts and acknowledge them."
+                  : "Approval is paused. Arch news reported a post that needs manual intervention, but its details did not load."
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                lineHeight: 1.28
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
+              Repeater {
+                model: root.blockingNewsItems()
+                Rectangle {
+                  width: archNewsBlockCol.width
+                  radius: 8
+                  color: root.subtleSurfaceFill()
+                  border.width: 1
+                  border.color: root.surfaceBorder()
+                  implicitHeight: newsItemCol.implicitHeight + 16
+                  height: implicitHeight
+                  Column {
+                    id: newsItemCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: 11
+                    anchors.rightMargin: 11
+                    anchors.topMargin: 8
+                    spacing: 4
+                    Text {
+                      textFormat: Text.PlainText
+                      text: String(modelData.title || "Arch news post")
+                      color: root.primaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.bodySize()
+                      font.bold: true
+                      width: parent.width
+                      wrapMode: Text.Wrap
+                    }
+                    Text {
+                      visible: root.formatShortDate(modelData.published) !== ""
+                      textFormat: Text.PlainText
+                      text: "Published: " + root.formatShortDate(modelData.published)
+                      color: root.secondaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      width: parent.width
+                      wrapMode: Text.Wrap
+                    }
+                    Text {
+                      visible: Boolean(modelData.summary)
+                      textFormat: Text.PlainText
+                      text: String(modelData.summary || "")
+                      color: root.primaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      lineHeight: 1.3
+                      width: parent.width
+                      wrapMode: Text.Wrap
+                      maximumLineCount: 4
+                      elide: Text.ElideRight
+                    }
+                    ActionButton {
+                      visible: root.safeExternalLink(modelData.link) !== ""
+                      width: Math.min(implicitWidth, parent.width)
+                      quiet: true
+                      flushLeft: true
+                      label: "Read full post"
+                      onClicked: root.openExternal(modelData.link)
+                    }
+                  }
+                }
+              }
+
+              // No post details to show: point at the news page instead of
+              // pretending there is a post to read here.
+              Rectangle {
+                id: newsFallbackRow
+                visible: root.blockingNewsItems().length === 0
+                width: archNewsBlockCol.width
+                radius: 8
+                color: root.subtleSurfaceFill()
+                border.width: 1
+                border.color: root.surfaceBorder()
+                implicitHeight: newsFallbackCol.implicitHeight + 16
+                height: visible ? implicitHeight : 0
+                Column {
+                  id: newsFallbackCol
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.top: parent.top
+                  anchors.leftMargin: 11
+                  anchors.rightMargin: 11
+                  anchors.topMargin: 8
+                  spacing: 4
+                  Text {
+                    textFormat: Text.PlainText
+                    text: "◆ Read the latest Arch Linux news before updating."
+                    color: root.primaryTextColor()
+                    font.family: Style.font.family
+                    font.pixelSize: root.bodySize()
+                    font.bold: true
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  ActionButton {
+                    width: Math.min(implicitWidth, parent.width)
+                    quiet: true
+                    flushLeft: true
+                    label: "Open archlinux.org/news"
+                    onClicked: root.openExternal(root.archNewsUrl)
+                  }
+                }
+              }
+
+              Flow {
+                visible: !root.confirmingAckNews
+                width: parent.width
+                spacing: 8
+                ActionButton {
+                  id: ackNewsBtn
+                  width: Math.min(implicitWidth, parent.width)
+                  label: root.ackNewsRunning ? "Acknowledging…" : "Acknowledge news"
+                  primary: true
+                  actionEnabled: root.canAckNews()
+                  onClicked: {
+                    if (root.canAckNews())
+                      root.confirmingAckNews = true
+                  }
+                }
+              }
+
+              Text {
+                visible: !root.ackNewsRunning && root.ackNewsBlockedReason() !== ""
+                textFormat: Text.PlainText
+                text: root.ackNewsBlockedReason()
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                lineHeight: 1.28
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
+              Column {
+                visible: root.confirmingAckNews && root.canAckNews()
+                width: parent.width
+                spacing: 8
+                Text {
+                  textFormat: Text.PlainText
+                  text: root.blockingNewsIds().length === 1
+                    ? "Confirm you have read this Arch news post and completed any required manual steps?"
+                    : "Confirm you have read these " + root.blockingNewsIds().length + " Arch news posts and completed any required manual steps?"
+                  color: root.primaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  font.bold: true
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Flow {
+                  width: parent.width
+                  spacing: 8
+                  ActionButton {
+                    id: confirmAckNewsBtn
+                    width: Math.min(implicitWidth, parent.width)
+                    label: "Confirm acknowledge"
+                    primary: true
+                    actionEnabled: root.canAckNews()
+                    onClicked: root.startAckNews()
+                  }
+                  ActionButton {
+                    label: "Cancel"
+                    onClicked: root.confirmingAckNews = false
+                  }
+                }
+              }
+            }
+          }
+
+          // --- Arch news gate: offline / unreachable warning banner ---
+          Rectangle {
+            id: archNewsOfflineCard
+            visible: root.hasOfflineNews() && !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            readonly property color cardTone: root.toneColor("warning")
+            color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.16 : 0.08)
+            border.width: root.look().high_contrast ? 2 : 1
+            border.color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.88 : 0.52)
+            implicitHeight: archNewsOfflineCol.implicitHeight + 20
+            height: visible ? implicitHeight : 0
+
+            Rectangle {
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 9
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 9
+              width: 3
+              radius: 2
+              color: archNewsOfflineCard.cardTone
+            }
+
+            Column {
+              id: archNewsOfflineCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: 18
+              anchors.rightMargin: 14
+              anchors.topMargin: 10
+              spacing: 7
+
+              Flow {
+                width: parent.width
+                spacing: 8
+                StatusBadge {
+                  glyph: "◆"
+                  label: "Arch news unreachable"
+                  tone: "warning"
+                  maxWidth: parent.width
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.archNewsWarningText()
+                color: root.primaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                lineHeight: 1.3
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
+              ActionButton {
+                width: Math.min(implicitWidth, parent.width)
+                quiet: true
+                flushLeft: true
+                label: "Open archlinux.org/news"
+                onClicked: root.openExternal(root.archNewsUrl)
+              }
+            }
+          }
+
+          // --- Arch news gate: subtle acknowledged confirmation row ---
+          Rectangle {
+            id: archNewsAckRow
+            visible: root.hasAcknowledgedNews() && !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            color: root.subtleSurfaceFill()
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: root.surfaceBorder()
+            implicitHeight: archNewsAckFlow.implicitHeight + 16
+            height: visible ? implicitHeight : 0
+
+            Flow {
+              id: archNewsAckFlow
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: 12
+              anchors.rightMargin: 12
+              spacing: 8
+              StatusBadge {
+                glyph: "✓"
+                label: "Arch news acknowledged"
+                tone: "ok"
+                maxWidth: parent.width
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: root.acknowledgedNewsSummary()
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                topPadding: 3
+                width: Math.min(Math.ceil(implicitWidth), parent.width)
+                wrapMode: Text.Wrap
+              }
+            }
+          }
+
+          // --- Pre-flight checks card ---
+          Rectangle {
+            id: preflightCard
+            opacity: root.staleDuringCheck() ? 0.55 : 1
+            visible: root.hasPreflight() && !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            readonly property color failTone: root.toneColor(root.preflightHasBlocking() ? "danger" : "warning")
+            color: root.preflightAllOk()
+              ? root.surfaceFill()
+              : Qt.rgba(failTone.r, failTone.g, failTone.b, root.look().high_contrast ? 0.14 : 0.07)
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: root.preflightAllOk()
+              ? root.surfaceBorder()
+              : Qt.rgba(failTone.r, failTone.g, failTone.b, root.look().high_contrast ? 0.88 : 0.50)
+            implicitHeight: preflightCol.implicitHeight + root.cardPadY() * 2
+            height: visible ? implicitHeight : 0
+
+            Rectangle {
+              visible: !root.preflightAllOk()
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 10
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 10
+              width: 3
+              radius: 2
+              color: preflightCard.failTone
+            }
+
+            Column {
+              id: preflightCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: root.preflightAllOk() ? 14 : 18
+              anchors.rightMargin: 14
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
+
+              Flow {
+                width: parent.width
+                spacing: 8
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Pre-flight checks"
+                  color: root.primaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                  width: Math.min(Math.ceil(implicitWidth), parent.width)
+                  wrapMode: Text.Wrap
+                }
+                Repeater {
+                  model: root.preflightHeaderBadges()
+                  StatusBadge {
+                    glyph: modelData.glyph
+                    label: modelData.label
+                    tone: modelData.tone
+                    maxWidth: preflightCol.width
+                  }
+                }
+                StatusBadge {
+                  visible: root.snapshotBadgeInfo().visible
+                  glyph: root.snapshotBadgeInfo().glyph
+                  label: root.snapshotBadgeInfo().label
+                  tone: root.snapshotBadgeInfo().tone
+                  maxWidth: parent.width
+                }
+              }
+
+              // Failing / blocked pre-flight checks with icon + label + actionable reason
+              Column {
+                visible: root.preflightFailingItems().length > 0
+                width: parent.width
+                spacing: 6
+                Repeater {
+                  model: root.preflightFailingItems()
+                  Rectangle {
+                    width: preflightCol.width
+                    radius: 8
+                    color: root.subtleSurfaceFill()
+                    border.width: 1
+                    border.color: root.surfaceBorder()
+                    implicitHeight: pfFailRowCol.implicitHeight + 14
+                    height: implicitHeight
+                    Column {
+                      id: pfFailRowCol
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.top: parent.top
+                      anchors.leftMargin: 10
+                      anchors.rightMargin: 10
+                      anchors.topMargin: 7
+                      spacing: 4
+                      Flow {
+                        width: parent.width
+                        spacing: 6
+                        StatusBadge {
+                          readonly property bool rowBlocking: root.preflightRowBlocking(modelData)
+                          glyph: rowBlocking ? "■" : "◆"
+                          label: root.preflightLabel(modelData.name) + (rowBlocking ? " · Blocked" : " · Warning")
+                          tone: rowBlocking ? "danger" : "warning"
+                          maxWidth: parent.width
+                        }
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        text: String(modelData.detail || "Check did not pass")
+                        color: root.primaryTextColor()
+                        font.family: Style.font.family
+                        font.pixelSize: root.smallSize()
+                        lineHeight: 1.28
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                      }
+                    }
+                  }
+                }
+              }
+
+              // Compact passing pre-flight chips (always icon + text)
+              Flow {
+                visible: root.preflightPassingChips().length > 0
+                width: parent.width
+                spacing: 6
+                Repeater {
+                  model: root.preflightPassingChips()
+                  StatusBadge {
+                    glyph: "✓"
+                    label: root.preflightLabel(modelData.name) + " OK"
+                    tone: "ok"
+                    maxWidth: preflightCol.width
+                  }
+                }
+              }
+            }
+          }
+
+          // --- Post-update health and warnings card ---
+          Rectangle {
+            id: healthCard
+            opacity: root.staleDuringCheck() ? 0.55 : 1
+            visible: root.showHealthCard() && !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            readonly property bool showingHealth: root.hasHealthReport() && !root.isUnrelatedFailure()
+            readonly property bool failedTone: (showingHealth && root.hasFailedHealth()) || root.showRollbackBox()
+            readonly property bool warningTone: !failedTone && root.hasUpdateWarnings()
+            readonly property bool accented: failedTone || warningTone
+            readonly property color cardTone: root.toneColor(failedTone ? "danger" : "warning")
+            color: !accented
+              ? root.surfaceFill()
+              : Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.16 : 0.08)
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: !accented
+              ? root.surfaceBorder()
+              : Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.90 : 0.55)
+            implicitHeight: healthCol.implicitHeight + root.cardPadY() * 2
+            height: visible ? implicitHeight : 0
+
+            Rectangle {
+              visible: healthCard.accented
+              anchors.left: parent.left
+              anchors.leftMargin: 5
+              anchors.top: parent.top
+              anchors.topMargin: 10
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: 10
+              width: 3
+              radius: 2
+              color: healthCard.cardTone
+            }
+
+            Column {
+              id: healthCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: !healthCard.accented ? 14 : 18
+              anchors.rightMargin: 14
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
+
+              Flow {
+                width: parent.width
+                spacing: 8
+                Text {
+                  textFormat: Text.PlainText
+                  text: healthCard.showingHealth ? "Post-update health" : (root.showRollbackBox() ? "Rollback and recovery" : "Update warnings")
+                  color: root.primaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                  width: Math.min(Math.ceil(implicitWidth), parent.width)
+                  wrapMode: Text.Wrap
+                }
+                StatusBadge {
+                  visible: healthCard.showingHealth
+                  glyph: root.healthPassed() ? "✓" : "■"
+                  label: root.healthPassed()
+                    ? (root.passedHealthResults().length + " passed")
+                    : (root.failedHealthResults().length > 0 ? (root.failedHealthResults().length + " failed") : "Needs attention")
+                  tone: root.healthPassed() ? "ok" : "danger"
+                  maxWidth: parent.width
+                }
+                StatusBadge {
+                  visible: root.hasUpdateWarnings()
+                  glyph: "◆"
+                  label: root.updateWarningsList().length > 0
+                    ? (root.updateWarningsList().length + (root.updateWarningsList().length === 1 ? " warning" : " warnings"))
+                    : "Finished with warnings"
+                  tone: "warning"
+                  maxWidth: parent.width
+                }
+              }
+
+              // Update warnings (e.g. mise/AUR issues or unconfirmed snapshot)
+              Column {
+                id: updateWarningsBlock
+                visible: root.updateWarningsList().length > 0
+                width: parent.width
+                spacing: 6
+                Text {
+                  textFormat: Text.PlainText
+                  text: "◆ Warnings from the last update"
+                  color: root.toneTextColor("warning")
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  font.bold: true
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Repeater {
+                  model: root.updateWarningsList()
+                  Rectangle {
+                    width: healthCol.width
+                    radius: 8
+                    color: root.subtleSurfaceFill()
+                    border.width: 1
+                    border.color: root.surfaceBorder()
+                    implicitHeight: warnRowText.implicitHeight + 14
+                    height: implicitHeight
+                    Text {
+                      id: warnRowText
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.verticalCenter: parent.verticalCenter
+                      anchors.leftMargin: 10
+                      anchors.rightMargin: 10
+                      textFormat: Text.PlainText
+                      text: "◆ " + String(modelData)
+                      color: root.primaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      lineHeight: 1.28
+                      wrapMode: Text.Wrap
+                    }
+                  }
+                }
+              }
+
+              // Failing health checks (systemd units, URL, port, service, audio, display, network, shell)
+              Column {
+                visible: healthCard.showingHealth && root.failedHealthResults().length > 0
+                width: parent.width
+                spacing: 6
+                Repeater {
+                  model: root.failedHealthResults()
+                  Rectangle {
+                    width: healthCol.width
+                    radius: 8
+                    color: root.subtleSurfaceFill()
+                    border.width: 1
+                    border.color: root.surfaceBorder()
+                    implicitHeight: healthFailRowCol.implicitHeight + 14
+                    height: implicitHeight
+                    Column {
+                      id: healthFailRowCol
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.top: parent.top
+                      anchors.leftMargin: 10
+                      anchors.rightMargin: 10
+                      anchors.topMargin: 7
+                      spacing: 4
+                      StatusBadge {
+                        glyph: "■"
+                        label: root.healthCheckLabel(modelData.name) + " · Failed"
+                        tone: "danger"
+                        maxWidth: parent.width
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        text: String(modelData.detail || "Health check failed")
+                        color: root.primaryTextColor()
+                        font.family: Style.font.family
+                        font.pixelSize: root.smallSize()
+                        lineHeight: 1.28
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                      }
+                    }
+                  }
+                }
+              }
+
+              // Failed systemd units that no failed row above already names
+              Column {
+                visible: healthCard.showingHealth && !root.healthPassed() && root.extraFailedUnits().length > 0
+                width: parent.width
+                spacing: 4
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Other failed systemd units (" + root.extraFailedUnits().length + ")"
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  font.bold: true
+                  width: parent.width
+                }
+                Flow {
+                  width: parent.width
+                  spacing: 6
+                  Repeater {
+                    model: root.extraFailedUnits().slice(0, 6)
+                    StatusBadge {
+                      glyph: "■"
+                      label: String(modelData)
+                      tone: "danger"
+                      maxWidth: healthCol.width
+                    }
+                  }
+                }
+              }
+
+              // Passing health check chips
+              Flow {
+                visible: healthCard.showingHealth && root.passedHealthResults().length > 0
+                width: parent.width
+                spacing: 6
+                Repeater {
+                  model: root.passedHealthResults()
+                  StatusBadge {
+                    glyph: modelData.skipped ? "◆" : "✓"
+                    label: root.healthCheckLabel(modelData.name) + (modelData.skipped ? " (skipped)" : " OK")
+                    tone: modelData.skipped ? "neutral" : "ok"
+                    maxWidth: healthCol.width
+                  }
+                }
+              }
+
+              // .pacnew / .pacsave notice: up to three paths and how to merge them
+              Column {
+                id: pacnewBlock
+                visible: healthCard.showingHealth && root.pacnewFilesList().length > 0
+                width: parent.width
+                spacing: 3
+                Text {
+                  textFormat: Text.PlainText
+                  text: "◆ " + root.pacnewSummary()
+                  color: root.toneTextColor("warning")
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  font.bold: true
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Repeater {
+                  model: root.pacnewPreview()
+                  Text {
+                    x: 16
+                    width: pacnewBlock.width - 16
+                    textFormat: Text.PlainText
+                    text: String(modelData)
+                    color: root.primaryTextColor()
+                    font.family: "monospace"
+                    font.pixelSize: root.smallSize()
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideMiddle
+                  }
+                }
+                Text {
+                  visible: root.pacnewMoreText() !== ""
+                  x: 16
+                  textFormat: Text.PlainText
+                  text: root.pacnewMoreText()
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Review and merge them with pacdiff:"
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  x: 16
+                  width: pacnewBlock.width - 16
+                  textFormat: Text.PlainText
+                  text: "sudo pacdiff"
+                  color: root.primaryTextColor()
+                  font.family: "monospace"
+                  font.pixelSize: root.smallSize()
+                  wrapMode: Text.NoWrap
+                  elide: Text.ElideRight
+                }
+              }
+
+              // Clear rollback pointer when health checks fail or a failed install changed packages
+              Rectangle {
+                id: healthRollbackBox
+                visible: root.showRollbackBox()
+                readonly property var snapInfo: root.rollbackSnapshotInfo()
+                readonly property bool noSnapshot: snapInfo.status === "not_taken"
+                readonly property bool unknownSnapshot: snapInfo.status === "unknown"
+                readonly property bool bootEntryMissing: snapInfo.boot_entry_missing
+                readonly property bool knownSnapshot: root.snapshotTarget() !== "<N>"
+                readonly property bool showBootCommands: !noSnapshot && !bootEntryMissing
+                readonly property int stepOffset: noSnapshot ? 0 : (bootEntryMissing ? 1 : (knownSnapshot ? 3 : 2))
+                width: parent.width
+                radius: 8
+                color: root.subtleSurfaceFill()
+                border.width: root.look().high_contrast ? 1.5 : 1
+                border.color: root.surfaceBorder()
+                implicitHeight: rollbackBoxCol.implicitHeight + 16
+                height: visible ? implicitHeight : 0
+                Column {
+                  id: rollbackBoxCol
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.top: parent.top
+                  anchors.leftMargin: 11
+                  anchors.rightMargin: 11
+                  anchors.topMargin: 8
+                  spacing: 6
+                  Text {
+                    textFormat: Text.PlainText
+                    text: "◆ Rollback and recovery steps"
+                    color: root.secondaryTextColor()
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    font.bold: true
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  Text {
+                    visible: healthRollbackBox.noSnapshot
+                    textFormat: Text.PlainText
+                    text: "◆ No pre-update snapshot was taken for this update, so snapshot rollback is not available for it."
+                    color: root.toneTextColor("warning")
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    font.bold: true
+                    lineHeight: 1.28
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  Text {
+                    visible: healthRollbackBox.bootEntryMissing
+                    textFormat: Text.PlainText
+                    text: "◆ Omarchy took " + (healthRollbackBox.knownSnapshot ? ("snapshot " + root.snapshotTarget()) : "a pre-update snapshot") + ", but its boot entry could not be built — it may be missing from the boot menu and omarchy snapshot boot may not find it. Check omarchy snapshot list first."
+                    color: root.toneTextColor("warning")
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    font.bold: true
+                    lineHeight: 1.28
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  Text {
+                    visible: healthRollbackBox.unknownSnapshot
+                    textFormat: Text.PlainText
+                    text: "◆ A pre-update snapshot could not be confirmed. Check omarchy snapshot list or the boot menu."
+                    color: root.toneTextColor("warning")
+                    font.family: Style.font.family
+                    font.pixelSize: root.smallSize()
+                    font.bold: true
+                    lineHeight: 1.28
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  CommandStep {
+                    visible: healthRollbackBox.bootEntryMissing
+                    number: 1
+                    text: "List snapshots to find the pre-update snapshot before trying to boot or restore it:"
+                    command: "omarchy snapshot list"
+                  }
+                  CommandStep {
+                    visible: healthRollbackBox.showBootCommands
+                    number: 1
+                    text: "Limine: reboot, open Snapshots in the Limine boot menu, pick " + (healthRollbackBox.knownSnapshot ? ("snapshot " + root.snapshotTarget()) : "the pre-update snapshot") + ", then make it permanent:"
+                    command: "omarchy snapshot restore"
+                  }
+                  CommandStep {
+                    visible: healthRollbackBox.showBootCommands && !healthRollbackBox.knownSnapshot
+                    number: 2
+                    text: "systemd-boot: list snapshots to find the pre-update number, then run omarchy snapshot boot <N> and after rebooting run omarchy snapshot restore <N>:"
+                    command: "omarchy snapshot list"
+                  }
+                  CommandStep {
+                    visible: healthRollbackBox.showBootCommands && healthRollbackBox.knownSnapshot
+                    number: 2
+                    text: "systemd-boot: boot snapshot " + root.snapshotTarget() + " once:"
+                    command: "omarchy snapshot boot " + root.snapshotTarget()
+                  }
+                  CommandStep {
+                    visible: healthRollbackBox.showBootCommands && healthRollbackBox.knownSnapshot
+                    number: 3
+                    text: "systemd-boot: once it boots and looks right, make it permanent:"
+                    command: "omarchy snapshot restore " + root.snapshotTarget()
+                  }
+                  CommandStep {
+                    number: healthRollbackBox.stepOffset + 1
+                    text: "See the full rollback guide (Limine and systemd-boot):"
+                    command: "omarchy-safe-update rollback"
+                  }
+                  CommandStep {
+                    number: healthRollbackBox.stepOffset + 2
+                    text: "If the update was interrupted, reset it:"
+                    command: "omarchy-safe-update recover"
+                  }
+                  CommandStep {
+                    number: healthRollbackBox.stepOffset + 3
+                    text: "Restore ~/.config from the pre-update backup (a snapshot does not restore home):"
+                    command: "omarchy-safe-update restore-config"
+                  }
                 }
               }
             }
@@ -1836,6 +4066,31 @@ BarWidget {
                   radius: 4
                   color: root.accentColor()
                   Behavior on width { NumberAnimation { duration: root.look().reduced_motion ? 0 : Style.duration(180) } }
+                }
+              }
+
+              Rectangle {
+                id: indeterminateTrack
+                visible: root.progressRunning() && !root.progressInfo().progress_known
+                width: parent.width
+                height: 6
+                radius: 3
+                clip: true
+                color: Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, root.look().high_contrast ? 0.18 : 0.10)
+                Rectangle {
+                  id: indeterminateBar
+                  width: Math.max(48, parent.width * 0.32)
+                  height: parent.height
+                  radius: 3
+                  color: root.accentColor()
+                  x: root.look().reduced_motion ? Math.round((parent.width - width) / 2) : 0
+                  SequentialAnimation on x {
+                    running: !root.look().reduced_motion && indeterminateTrack.visible
+                    loops: Animation.Infinite
+                    NumberAnimation { from: 0; to: Math.max(0, indeterminateTrack.width - indeterminateBar.width); duration: 950 }
+                    NumberAnimation { from: Math.max(0, indeterminateTrack.width - indeterminateBar.width); to: 0; duration: 950 }
+                    onStopped: indeterminateBar.x = Math.round((indeterminateTrack.width - indeterminateBar.width) / 2)
+                  }
                 }
               }
 
@@ -1968,21 +4223,269 @@ BarWidget {
             }
           }
 
-          UpdateCard {
-            visible: !root.settingsOpen && !root.helpOpen
-            heading: "System updates"
-            items: root.systemItems()
-            emptyText: "No system updates are listed."
+          // --- Empty / up-to-date / initial loading state card ---
+          Rectangle {
+            id: emptyStateCard
+            visible: (root.isUpToDateEmpty() || root.isNotCheckedEmpty() || root.isCheckNeededEmpty() || root.isInitialLoading()) && !root.settingsOpen && !root.helpOpen
+            width: parent.width
+            radius: 10
+            color: root.surfaceFill()
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: root.surfaceBorder()
+            implicitHeight: emptyStateCol.implicitHeight + 26
+            height: visible ? implicitHeight : 0
+
+            Column {
+              id: emptyStateCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: 16
+              anchors.rightMargin: 16
+              anchors.topMargin: 13
+              spacing: 8
+
+              Flow {
+                width: parent.width
+                spacing: 8
+                StatusBadge {
+                  glyph: root.isUpToDateEmpty() ? "✓" : (root.isCheckNeededEmpty() ? "◆" : "●")
+                  label: root.isInitialLoading()
+                    ? "Loading status"
+                    : (root.isCheckNeededEmpty()
+                        ? "Check needed"
+                        : (root.isUpToDateEmpty() ? "Up to date" : "Not checked yet"))
+                  tone: root.isUpToDateEmpty() ? "ok" : (root.isCheckNeededEmpty() ? "warning" : "info")
+                  maxWidth: parent.width
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.isInitialLoading()
+                  ? "Reading current updater status…"
+                  : (root.isCheckNeededEmpty()
+                      ? "Recovered from an interrupted update. Choose Check to refresh available updates."
+                      : (root.isUpToDateEmpty()
+                          ? "Everything is up to date. No system, plugin, or theme updates are waiting."
+                          : "No update check has run yet. Choose Check to inspect available updates."))
+                color: root.primaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                lineHeight: 1.32
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+            }
+          }
+
+          // --- Pending updates list with versions, risk flags, and Reboot required badge ---
+          Rectangle {
+            id: pendingUpdatesCard
+            opacity: root.staleDuringCheck() ? 0.55 : 1
+            visible: !root.settingsOpen && !root.helpOpen && !root.isUpToDateEmpty() && !root.isNotCheckedEmpty() && !root.isCheckNeededEmpty() && !root.isInitialLoading()
+            width: parent.width
+            radius: 10
+            color: root.surfaceFill()
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: root.surfaceBorder()
+            implicitHeight: pendingUpdatesCol.implicitHeight + root.cardPadY() * 2
+            height: visible ? implicitHeight : 0
+
+            Column {
+              id: pendingUpdatesCol
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.top: parent.top
+              anchors.leftMargin: 14
+              anchors.rightMargin: 14
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
+
+              // Same header as Plugin updates: title left, count right.
+              Item {
+                width: parent.width
+                implicitHeight: Math.max(pendingTitle.implicitHeight, pendingBadges.implicitHeight)
+                height: implicitHeight
+                Text {
+                  id: pendingTitle
+                  anchors.left: parent.left
+                  anchors.right: pendingBadges.left
+                  anchors.rightMargin: 10
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: "System updates"
+                  color: root.primaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.bodySize()
+                  font.bold: true
+                  elide: Text.ElideRight
+                }
+                Row {
+                  id: pendingBadges
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: 6
+                  StatusBadge {
+                    id: pendingRebootBadge
+                    visible: root.rebootRequired()
+                    glyph: "!"
+                    label: "Reboot required"
+                    tone: "warning"
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                  StatusBadge {
+                    id: pendingCountBadge
+                    glyph: root.pendingTotalCount() > 0 ? "▲" : "●"
+                    label: root.pendingTotalCount() > 0 ? (root.pendingTotalCount() + " waiting") : "None"
+                    tone: root.pendingTotalCount() > 0 ? "info" : "neutral"
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                }
+              }
+
+              Rectangle {
+                visible: root.pendingPackageRows().length > 0
+                width: parent.width
+                height: 1
+                color: root.dividerColor()
+              }
+
+              Text {
+                visible: root.pendingPackageRows().length === 0
+                textFormat: Text.PlainText
+                text: "No system updates are listed."
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.bodySize()
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
+              Column {
+                visible: root.pendingPackageRows().length > 0
+                width: parent.width
+                spacing: 10
+                Repeater {
+                  model: root.pendingPackageRows()
+                  Column {
+                    id: pendingPkgRow
+                    width: parent.width
+                    spacing: 3
+                    TextMetrics {
+                      id: pendingNameMeasure
+                      font.family: Style.font.family
+                      font.pixelSize: root.bodySize()
+                      font.bold: !modelData.more
+                      text: modelData.name
+                    }
+                    TextMetrics {
+                      id: pendingVerMeasure
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      text: modelData.versionText
+                    }
+                    // Inline when the name and a version of up to 60% of the
+                    // row fit; otherwise the version gets its own line. Either
+                    // way a long version elides in the middle, never wraps.
+                    readonly property bool stacked: modelData.versionText !== "" && (pendingNameMeasure.advanceWidth + Math.min(pendingVerMeasure.advanceWidth, pendingPkgRow.width * 0.6) + 20 > pendingPkgRow.width)
+                    Item {
+                      width: parent.width
+                      implicitHeight: Math.max(pendingPkgName.implicitHeight, pendingPkgVerInline.visible ? pendingPkgVerInline.implicitHeight : 0)
+                      height: implicitHeight
+                      Text {
+                        id: pendingPkgName
+                        anchors.left: parent.left
+                        anchors.right: pendingPkgVerInline.visible ? pendingPkgVerInline.left : parent.right
+                        anchors.rightMargin: pendingPkgVerInline.visible ? 12 : 0
+                        anchors.top: parent.top
+                        textFormat: Text.PlainText
+                        text: modelData.name
+                        color: modelData.more ? root.secondaryTextColor() : root.primaryTextColor()
+                        font.family: Style.font.family
+                        font.pixelSize: root.bodySize()
+                        font.bold: !modelData.more
+                        wrapMode: Text.Wrap
+                      }
+                      Text {
+                        id: pendingPkgVerInline
+                        visible: modelData.versionText !== "" && !pendingPkgRow.stacked
+                        anchors.right: parent.right
+                        anchors.verticalCenter: pendingPkgName.verticalCenter
+                        width: Math.min(Math.ceil(pendingVerMeasure.advanceWidth) + 1, Math.floor(parent.width * 0.6))
+                        textFormat: Text.PlainText
+                        text: modelData.versionText
+                        color: root.secondaryTextColor()
+                        font.family: Style.font.family
+                        font.pixelSize: root.smallSize()
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideMiddle
+                      }
+                    }
+                    Text {
+                      visible: modelData.versionText !== "" && pendingPkgRow.stacked
+                      width: parent.width
+                      textFormat: Text.PlainText
+                      text: modelData.versionText
+                      color: root.secondaryTextColor()
+                      font.family: Style.font.family
+                      font.pixelSize: root.smallSize()
+                      elide: Text.ElideMiddle
+                    }
+                    // Every package row carries a risk chip (a quiet Low one
+                    // when nothing is flagged), so rows keep one height.
+                    Flow {
+                      visible: !modelData.more
+                      width: parent.width
+                      spacing: 6
+                      StatusBadge {
+                        glyph: root.riskBadgeGlyph(modelData)
+                        label: root.riskBadgeLabel(modelData)
+                        tone: root.riskBadgeTone(modelData)
+                        maxWidth: parent.width
+                      }
+                      StatusBadge {
+                        visible: modelData.reboot_needed
+                        glyph: "!"
+                        label: "Reboot"
+                        tone: "warning"
+                        maxWidth: parent.width
+                      }
+                      StatusBadge {
+                        visible: modelData.source === "aur"
+                        glyph: "●"
+                        label: "AUR"
+                        tone: "info"
+                        maxWidth: parent.width
+                      }
+                    }
+                  }
+                }
+              }
+
+              Text {
+                visible: root.extraCategorySummary() !== ""
+                textFormat: Text.PlainText
+                text: root.extraCategorySummary()
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+            }
           }
 
           UpdateCard {
-            visible: !root.settingsOpen && !root.helpOpen
+            opacity: root.staleDuringCheck() ? 0.55 : 1
+            visible: !root.settingsOpen && !root.helpOpen && (!root.isUpToDateEmpty() && !root.isNotCheckedEmpty() && !root.isCheckNeededEmpty() && !root.isInitialLoading() || root.pluginItems().length > 0)
             heading: "Plugin updates"
             items: root.pluginItems()
             emptyText: "No plugin updates are listed."
           }
 
           UpdateCard {
+            opacity: root.staleDuringCheck() ? 0.55 : 1
             visible: root.hasThemeUpdates() && !root.settingsOpen && !root.helpOpen
             heading: "Theme updates"
             items: root.themeItems()

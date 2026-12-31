@@ -3,21 +3,30 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any, Callable
-from urllib.error import URLError
-from urllib.request import Request, urlopen
-from xml.etree import ElementTree
+from datetime import datetime
 
+from osu import news, risk
 from osu.paths import home
 from osu.runner import Result, run, which
 from osu.validate import valid_name
 
 Runner = Callable[..., Result]
 
-NEWS_URL = "https://archlinux.org/feeds/news/"
-NEWS_HOST = "archlinux.org"
+# The commands each check runs. Tests patch these constants; production never
+# takes a check command from the environment.
+CHECKUPDATES_ARGV = ("checkupdates", "--nocolor")
+AUR_HELPERS = (("yay", "-Qua"), ("paru", "-Qua"))
+MISE_ARGV = ("mise", "outdated")
+FLATPAK_ARGV = ("flatpak", "remote-ls", "--updates", "--columns=application,version")
+SNAP_ARGV = ("snap", "refresh", "--list")
+FIRMWARE_ARGV = ("fwupdmgr", "get-updates", "--json")
+ORPHAN_ARGV = ("pacman", "-Qdtq")
+
+
+def _available(argv: tuple[str, ...]) -> list[str] | None:
+    return list(argv) if which(argv[0]) else None
 
 
 def _lines(text: str) -> list[str]:
@@ -25,8 +34,7 @@ def _lines(text: str) -> list[str]:
 
 
 def check_system(runner: Runner = run) -> tuple[list[str], str | None]:
-    cmd = os.environ.get("OSU_CHECKUPDATES")
-    argv = [cmd] if cmd else (["checkupdates", "--nocolor"] if which("checkupdates") else None)
+    argv = _available(CHECKUPDATES_ARGV)
     if argv is None:
         return [], "checkupdates is not installed (package: pacman-contrib)"
     result = runner(argv, timeout=120)
@@ -43,13 +51,8 @@ def check_system(runner: Runner = run) -> tuple[list[str], str | None]:
 
 
 def check_aur(runner: Runner = run) -> list[str]:
-    helper = "yay" if which("yay") else ("paru" if which("paru") else None)
-    override = os.environ.get("OSU_AUR_CHECK")
-    if override:
-        helper_argv = [override]
-    elif helper:
-        helper_argv = [helper, "-Qua"]
-    else:
+    helper_argv = next((argv for argv in map(_available, AUR_HELPERS) if argv), None)
+    if helper_argv is None:
         return []
     result = runner(helper_argv, timeout=60)
     if result.returncode not in {0, 1}:
@@ -58,12 +61,8 @@ def check_aur(runner: Runner = run) -> list[str]:
 
 
 def check_mise(runner: Runner = run) -> list[str]:
-    override = os.environ.get("OSU_MISE_CHECK")
-    if override:
-        argv = [override]
-    elif which("mise"):
-        argv = ["mise", "outdated"]
-    else:
+    argv = _available(MISE_ARGV)
+    if argv is None:
         return []
     result = runner(argv, timeout=60)
     if not result.ok and not result.stdout.strip():
@@ -78,11 +77,8 @@ def check_mise(runner: Runner = run) -> list[str]:
 
 
 def check_flatpak(runner: Runner = run) -> list[str]:
-    if os.environ.get("OSU_FLATPAK_CHECK"):
-        argv = [os.environ["OSU_FLATPAK_CHECK"]]
-    elif which("flatpak"):
-        argv = ["flatpak", "remote-ls", "--updates", "--columns=application,version"]
-    else:
+    argv = _available(FLATPAK_ARGV)
+    if argv is None:
         return []
     result = runner(argv, timeout=60)
     if not result.ok:
@@ -91,11 +87,8 @@ def check_flatpak(runner: Runner = run) -> list[str]:
 
 
 def check_snap(runner: Runner = run) -> list[str]:
-    if os.environ.get("OSU_SNAP_CHECK"):
-        argv = [os.environ["OSU_SNAP_CHECK"]]
-    elif which("snap"):
-        argv = ["snap", "refresh", "--list"]
-    else:
+    argv = _available(SNAP_ARGV)
+    if argv is None:
         return []
     result = runner(argv, timeout=60)
     if result.returncode not in {0, 1}:
@@ -109,11 +102,8 @@ def check_snap(runner: Runner = run) -> list[str]:
 
 
 def check_firmware(runner: Runner = run) -> list[str]:
-    if os.environ.get("OSU_FIRMWARE_CHECK"):
-        argv = [os.environ["OSU_FIRMWARE_CHECK"]]
-    elif which("fwupdmgr"):
-        argv = ["fwupdmgr", "get-updates", "--json"]
-    else:
+    argv = _available(FIRMWARE_ARGV)
+    if argv is None:
         return []
     result = runner(argv, timeout=60)
     if not result.stdout.strip():
@@ -175,11 +165,8 @@ def check_themes(runner: Runner = run) -> list[str]:
 
 
 def check_orphans(runner: Runner = run) -> list[str]:
-    if os.environ.get("OSU_ORPHAN_CHECK"):
-        argv = [os.environ["OSU_ORPHAN_CHECK"]]
-    elif which("pacman"):
-        argv = ["pacman", "-Qdtq"]
-    else:
+    argv = _available(ORPHAN_ARGV)
+    if argv is None:
         return []
     result = runner(argv, timeout=30)
     if result.returncode not in {0, 1}:
@@ -187,35 +174,17 @@ def check_orphans(runner: Runner = run) -> list[str]:
     return _lines(result.stdout)
 
 
-def fetch_arch_news(timeout: float = 10) -> list[str]:
-    if os.environ.get("OSU_SKIP_NEWS") == "1":
-        return []
-    request = Request(
-        NEWS_URL,
-        headers={"User-Agent": "omarchy-safe-update/0.1"},
-        method="GET",
-    )
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            if response.geturl().split("/")[2] != NEWS_HOST:
-                return []
-            raw = response.read(512 * 1024)
-    except (URLError, TimeoutError, OSError, ValueError):
-        return []
-    try:
-        root = ElementTree.fromstring(raw)
-    except ElementTree.ParseError:
-        return []
-    titles = []
-    for item in root.findall("./channel/item/title"):
-        if item.text:
-            titles.append(item.text.strip()[:200])
-        if len(titles) >= 5:
-            break
-    return titles
+def arch_news(last_update: datetime | None, acknowledged: set[str]) -> dict[str, Any]:
+    return news.gate(last_update=last_update, acknowledged=acknowledged)
 
 
-def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
+def collect(
+    cfg: dict[str, Any],
+    runner: Runner = run,
+    *,
+    last_update: datetime | None = None,
+    acknowledged_news: set[str] | None = None,
+) -> dict[str, Any]:
     from osu import progress
 
     cats = cfg["categories"]
@@ -264,7 +233,7 @@ def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
         report["mise_held"] = check_mise(runner)
     progress.note_check_step("Dev tools", done=True)
     progress.note_check_step("Flatpak", done=False)
-    if which("flatpak") or os.environ.get("OSU_FLATPAK_CHECK"):
+    if which(FLATPAK_ARGV[0]):
         pending = check_flatpak(runner)
         if cats.get("flatpak"):
             report["flatpak"] = pending
@@ -272,7 +241,7 @@ def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
             report["flatpak_held"] = pending
     progress.note_check_step("Flatpak", done=True)
     progress.note_check_step("Snap", done=False)
-    if which("snap") or os.environ.get("OSU_SNAP_CHECK"):
+    if which(SNAP_ARGV[0]):
         pending = check_snap(runner)
         if cats.get("snap"):
             report["snap"] = pending
@@ -308,7 +277,8 @@ def collect(cfg: dict[str, Any], runner: Runner = run) -> dict[str, Any]:
         report["cleanup_held"] = orphans
     progress.note_check_step("Orphan packages", done=True)
     progress.note_check_step("Arch news", done=False)
-    report["news"] = fetch_arch_news()
+    report["arch_news"] = arch_news(last_update, acknowledged_news or set())
+    report["news"] = [item["title"] for item in report["arch_news"]["arch_news_items"][:5]]
     progress.note_check_step("Arch news", done=True)
     return report
 
@@ -326,6 +296,13 @@ def combined_update_blocked(cfg: dict[str, Any], report: dict[str, Any]) -> list
         # Cleanup is part of omarchy update. Off means "show list only", not block.
         pass
     return reasons
+
+
+def pending_items(cfg: dict[str, Any], report: dict[str, Any]) -> list[dict[str, Any]]:
+    sources = {"system": list(report.get("system") or [])}
+    if cfg["categories"].get("aur"):
+        sources["aur"] = list(report.get("aur") or [])
+    return risk.pending_items(sources)
 
 
 def pending_install_packages(report: dict[str, Any]) -> list[str]:

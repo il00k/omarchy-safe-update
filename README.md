@@ -1,6 +1,6 @@
 # Omarchy Safe Update
 
-A careful updater for Omarchy. It checks for updates in the background, tells you what is waiting, and installs only after you approve. Installation always goes through Omarchy's own `omarchy update`, so snapshots, boot checks, and restart prompts stay in place.
+A careful updater for Omarchy. It checks for updates in the background, tells you what is waiting, and installs only after you approve. Installation always goes through Omarchy's own `omarchy update -y` after your one approval here, so Omarchy's snapshot, boot checks, and sudo prompt stay in place.
 
 Out of the box it is **notify-only**. It does not install anything until you say so.
 
@@ -55,7 +55,11 @@ omarchy-safe-update check
 
 On current Omarchy, a Safe Update icon appears on the bar, and **Safe Update** appears in the app menu. The icon uses a different shape for up to date, updates available, retry pending, and error. Click it to open the status window. See [Bar icon](docs/bar-icon.md).
 
-If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-update/waybar/module.jsonc` and the colors from `waybar/style.css`.
+The installer writes a Hyprland rule to `~/.config/hypr/omarchy-safe-update.lua` so the status window floats. It does not edit `hyprland.lua`, because `omarchy-refresh-hyprland` overwrites it. Add this line to `~/.config/hypr/hyprland.lua` yourself, and again after a refresh:
+
+```lua
+require("hypr.omarchy-safe-update")
+```
 
 ## Everyday use
 
@@ -64,12 +68,14 @@ If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-updat
 | See status | `omarchy-safe-update status` |
 | Check now | `omarchy-safe-update check` |
 | See status and approve | Click the bar icon, or run `omarchy-safe-update window` |
+| Acknowledge blocking Arch news | Choose **Acknowledge news** in the status window, or run `omarchy-safe-update ack-news` (add `--id <post_id>` to acknowledge only specific posts) |
+| Recover an interrupted update | `omarchy-safe-update recover` |
 | Cancel before install starts | Right-click the bar icon, or run `omarchy-safe-update cancel` |
 | Pause | `omarchy-safe-update pause 1d` |
 | Resume | `omarchy-safe-update resume` |
 | Change the schedule | Edit `~/.config/omarchy-safe-update/config.toml`, then run `omarchy-safe-update timer apply` |
 
-When you approve, a terminal opens and runs `omarchy update`. Type your password there if Omarchy asks. This app never stores your password.
+When you approve, a terminal opens and runs `omarchy update -y`. Your approval is the only one: Omarchy does not ask again, and it prints a "reboot later" note instead of a reboot prompt so the health checks always run. Type your password there if Omarchy's sudo prompt asks. This app never stores your password.
 
 Cancel works only before installation starts. Once Omarchy's update is running, let it finish.
 
@@ -87,7 +93,7 @@ Example profiles live in `share/profiles/`:
 
 Copy a profile over your config if you want that starting point, then edit anything you like.
 
-Firmware, plugins, and themes stay notify-only unless you turn them on. System packages and Omarchy update together.
+Firmware, plugins, and themes stay notify-only unless you turn them on. System packages and Omarchy update together. Firmware is never installed by this app; run `omarchy-update-firmware` yourself. `cleanup` only shows the orphan list: `omarchy update` always removes orphans with `omarchy-update-orphan-pkgs -y`.
 
 ## Optional download helper
 
@@ -99,16 +105,27 @@ omarchy-safe-update helper install
 
 The helper accepts no arguments, uses a private scratch database, and never installs packages. Background downloads use `sudo -n` and fail cleanly if that is not allowed. This project never offers a passwordless sudo rule for the whole update.
 
-## Health checks and rollback
+## Safety gates, health checks, and rollback
 
-Before installing, the app backs up `~/.config`. After Omarchy finishes, it runs health checks. If a check fails, it tells you and shows how to roll back with Omarchy's snapshots:
+Before downloading or installing, Safe Update runs safety checks and shows them in the status window:
+
+- **Arch news gate** — blocks approval when recent Arch Linux news requires manual intervention until you review and acknowledge it (`omarchy-safe-update ack-news`), or warns if the feed cannot be reached
+- **Pre-flight checks** — checks AC/battery level, free disk space (Omarchy's 10 GiB gate, skipped with `OMARCHY_UPDATE_FORCE=1`), whether another Omarchy update holds its lock, the pacman lock, and whether Snapper is set up for Omarchy's snapshot
+- **Risk flags and reboot badge** — shows old → new package versions, flags kernel, GPU driver, systemd, bootloader, and package-manager updates, and shows a **Reboot required** badge when a restart will be needed
+- **Omarchy's snapshot, verified** — `omarchy update` takes the snapshot itself; this app never runs `snapper` as root. It checks Snapper is set up before the update, compares the root snapshot numbers before and after, and records `snapshot_number` only when Omarchy's pre-update snapshot can be told apart from snapshots taken later in the run. It also backs up `~/.config` before `omarchy update`
+- **Accurate results** — reads this run's part of `/tmp/omarchy-update.log` and `/var/log/pacman.log`, so a package conflict says nothing was installed, an error after packages changed runs health checks with rollback steps, and mise or AUR failures show as **Finished with warnings** instead of a clean success
+- **Post-update health checks** — checks network, display, Omarchy shell, audio, failed systemd units, and custom service/port/URL checks, and highlights `.pacnew`/`.pacsave` files
+- **Interrupted-update recovery** — detects interrupted updates and live vs. stale `/var/lib/pacman/db.lck` locks, guiding recovery via `omarchy-safe-update recover` without ever auto-deleting `db.lck`
+
+If a health check fails, the status window lists the failing checks and units alongside rollback guidance:
 
 ```bash
 omarchy-safe-update rollback
+omarchy-safe-update recover
 omarchy-safe-update restore-config
 ```
 
-A snapshot restores the system, not your home folder. Restore `~/.config` from the matching backup if needed.
+Rollback steps cover both boot loaders Omarchy supports: the Limine boot menu's **Snapshots** entry, or on systemd-boot `omarchy snapshot boot <N>` then `omarchy snapshot restore <N>`. A snapshot restores the system, not your home folder. Restore `~/.config` from the matching backup if needed.
 
 ## Uninstall
 

@@ -48,10 +48,10 @@ class OmakeelDormantTests(unittest.TestCase):
             log = env.root / "update.log"
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
-            os.environ["OSU_OMARCHY_UPDATE"] = str(mock)
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.omarchy_update = mock
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             cfg = load()
             cfg["backup"]["require_snapshot"] = False
             cfg["health"]["network"] = False

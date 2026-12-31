@@ -79,7 +79,7 @@ This is the owner's example setup:
 - distinct shapes on
 - plain notifications on
 
-Copy `ryan.toml` if you want that look. Other accessibility toggles stay at their defaults unless you change them.
+Copy `ryan.toml` if you want that look. It is an opt-in example, not a default: a fresh install has every accessibility option off and follows the Omarchy theme.
 
 ## After you copy a profile
 

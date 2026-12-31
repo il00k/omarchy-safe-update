@@ -20,7 +20,7 @@
       "colorPalette": "theme",
       "statusTextLabels": false,
       "highContrast": false,
-      "distinctShapes": true,
+      "distinctShapes": false,
       "largeText": false,
       "reducedMotion": false
     },
@@ -50,8 +50,8 @@
         "key": "distinctShapes",
         "type": "boolean",
         "label": "Distinct shapes",
-        "description": "Use a different shape for each state, so status does not depend on color alone.",
-        "defaultValue": true
+        "description": "Use larger, bolder shapes in Waybar text. Status already shows a shape and text label by default.",
+        "defaultValue": false
       },
       {
         "key": "largeText",

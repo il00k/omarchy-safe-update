@@ -24,7 +24,8 @@ GitHub Actions stay pinned to full commit SHAs. Each pin carries a version comme
 - The updater runs as your normal user under systemd user timers. It is never a root daemon.
 - Notify-only is the default. Nothing is installed until you approve on this computer.
 - Installation always runs Omarchy's own `omarchy update`. This app never installs packages with pacman or yay.
-- Current Omarchy accepts `omarchy update` and `omarchy update -y`. This app runs `omarchy update` so Omarchy's own confirmation, snapshot, and boot checks stay in place. It never passes `--noconfirm`.
+- After your one approval in this app, it runs `omarchy update -y`, so Omarchy does not ask a second time. Omarchy's own snapshot, boot checks, and sudo prompt stay in place. It never passes `--noconfirm`.
+- This app never takes a snapshot and never runs `snapper` as root. It only checks, without sudo, that Omarchy's snapshot can work and whether a new one appeared.
 - Your password is typed in Omarchy's prompt. It is never stored, logged, or sent anywhere.
 - Background jobs never prompt for a password. Optional downloads use `sudo -n` and fail cleanly if that is not allowed.
 - There is no passwordless sudo rule for the whole update.

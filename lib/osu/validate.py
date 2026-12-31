@@ -19,20 +19,29 @@ def valid_process(value: str) -> bool:
 
 
 def valid_port(value: int) -> bool:
-    return isinstance(value, int) and 1 <= value <= 65535
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 65535
 
 
 def valid_http_url(value: str) -> bool:
-    if not value or len(value) > 2048:
+    if not isinstance(value, str) or not value or len(value) > 2048:
         return False
-    parsed = urlparse(value)
+    # Whitespace, controls (CR/LF included), DEL, and every non-ASCII character
+    # are refused outright: urlparse would otherwise strip or keep them silently.
+    if any(char <= " " or char >= "\x7f" for char in value):
+        return False
+    try:
+        parsed = urlparse(value)
+        port = parsed.port
+    except ValueError:
+        return False
     if parsed.scheme not in {"http", "https"}:
         return False
-    if parsed.username or parsed.password:
+    # Any userinfo, even an empty one such as "https://@host/", is refused.
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
         return False
     host = parsed.hostname or ""
     if not host or not HOST_RE.fullmatch(host):
         return False
-    if parsed.port is not None and not valid_port(parsed.port):
+    if port is not None and not valid_port(port):
         return False
     return True
