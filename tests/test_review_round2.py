@@ -274,7 +274,7 @@ class SnapperPathAndSnapshotClaimTests(unittest.TestCase):
             store.mkdir()
             entries = store / "entries"
             entries.write_text("snapshot-4\tx.efi@snapshot-4\tSnapshot 4\n", encoding="utf-8")
-            body = f"printf 'snapshot-5\\tx.efi@snapshot-5\\tSnapshot 5\\n' >> {entries}\n"
+            body = "echo 'Create system snapshot'\n" + f"printf 'snapshot-5\\tx.efi@snapshot-5\\tSnapshot 5\\n' >> {entries}\n"
             log, result, claims, _out = self._install(env, lambda _url: QUIET, update_body=body)
             self.assertTrue(log.exists())
             self.assertTrue(result["snapshot_taken"])

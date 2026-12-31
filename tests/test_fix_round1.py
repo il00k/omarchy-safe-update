@@ -56,7 +56,8 @@ def quiet_cfg(require_snapshot: bool = False):
 def updatable(env: TempHome, line: str = "foo 1 -> 2") -> Path:
     log = env.root / "update.log"
     env.use_check("checkupdates", str(script(env.root / "checkupdates", f"echo '{line}'\n")))
-    env.omarchy_update = script(env.root / "omarchy-update", f"echo ran > {log}\n")
+    # Omarchy prints its snapshot heading before it creates the snapshot.
+    env.omarchy_update = script(env.root / "omarchy-update", f"echo 'Create system snapshot'\necho ran > {log}\n")
     return log
 
 
@@ -267,9 +268,9 @@ class SnapshotRollbackClaimTests(unittest.TestCase):
             updatable(env)
             check_now(quiet_cfg(), dry_run=True, runner=PACMAN_IDLE)
             plan = {"strategy": "omarchy", "configured": True, "detail": "Omarchy will snapshot first."}
-            seen = [{"boot-entries": 4}, {"boot-entries": 5}]
+            seen = [{"boot-entries": [4]}, {"boot-entries": [4, 5]}]
             with mock.patch("osu.snapshot.snapshot_plan", return_value=plan), mock.patch(
-                "osu.snapshot.newest_snapshots", side_effect=seen
+                "osu.snapshot.root_snapshots", side_effect=seen
             ), mock.patch("osu.snapshot.boot_backend", return_value="limine"):
                 state, out = self._failing_health(env, quiet_cfg(require_snapshot=True))
             self.assertTrue(state["snapshot_taken"])

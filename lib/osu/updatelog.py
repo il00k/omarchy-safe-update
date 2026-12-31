@@ -18,6 +18,7 @@ English lines, and the command names Omarchy passes as arguments).
 
 from __future__ import annotations
 
+import gettext
 import json
 import os
 import re
@@ -43,6 +44,12 @@ MAX_MATCH_CHARS = 4096
 # Found only when the terminal, and the transcript if it has anything, show
 # exactly the lock refusal (see analyze).
 TERMINAL_ONLY = ("already_running",)
+# Headings Omarchy prints on a line of their own: package, AUR, or hook output
+# that merely contains the words never passes for them.
+WHOLE_LINE = ("package_step", "snapshot_started")
+# A whole-line heading can never match every line, so a short translation
+# (zh-CN "更新系统软件包") still counts.
+MIN_WHOLE_LINE_LITERAL = 2
 
 # English catalog text from Omarchy's default/i18n/en/cli.json. The upstream
 # assumption tests pin every value against the reference checkout.
@@ -57,6 +64,10 @@ ENGLISH = {
     ),
     "update.needsFreeSpace": "You need at least %1 GiB free to safely update Omarchy.",
     "update.alreadyRunning": "An Omarchy update is already running.",
+    "update.systemPackages": "Update system packages",
+    "update.signingKeys": "Update signing keys",
+    "snapshot.create": "Create system snapshot",
+    "update.removingOrphans": "Removing orphan system packages",
     "update.bootImageRebuildFailed": "Error: Boot image rebuild failed. Review logs before restart.",
     "snapshot.noConfigs": "No Snapper configs found, so no snapshot was created.",
     "snapshot.bootEntryFailed": "The snapshot was taken but its boot entry could not be built.",
@@ -80,6 +91,15 @@ LITERAL = {
     ),
     # analyze-logs prints this without failing the update.
     "initramfs_warning": ("Error: Initramfs generation may have failed.",),
+    # pacman when another transaction holds its lock: any change in pacman.log
+    # then belongs to that other transaction, not this run. The English line
+    # covers LC_ALL=C (omarchy-update-system-pkgs), the untranslated lock path
+    # covers EEXIST in any locale, and _pacman_lock_templates adds the active
+    # locale's pacman/libalpm gettext strings for non-C steps like keyring sync.
+    "pacman_lock_refused": (
+        "failed to init transaction (unable to lock database)",
+        "/var/lib/pacman/db.lck",
+    ),
 }
 
 KEYS = {
@@ -93,9 +113,16 @@ KEYS = {
     "boot_unverified": ("update.bootUnverified", "update.bootImageRebuildFailed"),
     "free_space": ("update.needsFreeSpace",),
     "already_running": ("update.alreadyRunning",),
+    # The keyring, system package, and orphan steps print these headings
+    # before their pacman transactions: this run reached its own package step.
+    "package_step": ("update.signingKeys", "update.systemPackages", "update.removingOrphans"),
+    # omarchy-snapshot prints this right before it creates the snapshot.
+    "snapshot_started": ("snapshot.create",),
 }
 
-ANSI = re.compile(r"\x1b\[[0-9;?<>=$]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+# Parameter bytes (0x30-0x3f) and intermediate bytes (0x20-0x2f) are kept
+# disjoint, so a long run of either after ESC [ cannot backtrack quadratically.
+ANSI = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 ALPM_CHANGE = re.compile(r"\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) (\S+)")
 
 
@@ -304,14 +331,83 @@ class Template:
         return self._ordered(line, start, end, parts)
 
 
-def _template(text: str) -> Template | None:
+def _template(text: str, min_literal: int = MIN_TEMPLATE_LITERAL) -> Template | None:
     pieces = re.split(r"%\d", text.strip())
     if len(pieces) - 1 > MAX_TEMPLATE_PLACEHOLDERS:
         return None
     literals = tuple(piece.strip() for piece in pieces if piece.strip())
-    if sum(len(part) for part in literals) < MIN_TEMPLATE_LITERAL:
+    if sum(len(part) for part in literals) < min_literal:
         return None
     return Template(literals, open_start=not pieces[0].strip(), open_end=not pieces[-1].strip())
+
+
+# Territory may be lowercase (LANGUAGE=zh_cn) or a UN M.49 region (es_419);
+# gettext normalizes the case itself.
+LOCALE_RE = re.compile(r"[A-Za-z]{2,3}(?:_(?:[A-Za-z]{2}|[0-9]{3}))?(?:\.[A-Za-z0-9-]+)?(?:@[A-Za-z0-9-]+)?")
+
+
+def _is_c_locale(value: str) -> bool:
+    return value.split(".", 1)[0] in {"C", "POSIX"}
+
+
+def _gettext_locales() -> list[str]:
+    """Safe locale names pacman may use, from the environment and Omarchy's language file.
+
+    GNU gettext reads the LANGUAGE priority list (`zh_CN:zh`) first, but
+    ignores it when the message locale (LC_ALL, then LC_MESSAGES, then LANG)
+    is C/POSIX or unset.
+    """
+    found: list[str] = []
+    message_locale = next(
+        (value for key in ("LC_ALL", "LC_MESSAGES", "LANG") if (value := (os.environ.get(key) or "").strip())),
+        "",
+    )
+    candidates: list[str] = []
+    if message_locale and not _is_c_locale(message_locale):
+        candidates.extend((os.environ.get("LANGUAGE") or "").split(":"))
+    candidates.extend(os.environ.get(key) or "" for key in ("LC_ALL", "LC_MESSAGES", "LANG"))
+    for value in candidates:
+        value = value.strip()
+        if value and not _is_c_locale(value) and LOCALE_RE.fullmatch(value):
+            found.append(value)
+    language = _language()
+    if language != "en":
+        candidate = language.replace("-", "_")
+        if LOCALE_RE.fullmatch(candidate):
+            found.append(candidate)
+    return list(dict.fromkeys(found))
+
+
+def _pacman_lock_templates() -> list[Template]:
+    """Localized `failed to init transaction (unable to lock database)` lines from pacman/libalpm."""
+    out: list[Template] = []
+    seen: set[tuple[Any, ...]] = set()
+    for locale in _gettext_locales():
+        formats = ["failed to init transaction (%s)"]
+        reasons = ["unable to lock database"]
+        try:
+            trans = gettext.translation("pacman", languages=[locale])
+            translated = trans.gettext("failed to init transaction (%s)\n").strip()
+            if "%s" in translated and translated not in formats:
+                formats.append(translated)
+        except OSError:
+            pass
+        try:
+            trans = gettext.translation("libalpm", languages=[locale])
+            translated = trans.gettext("unable to lock database").strip()
+            if translated and translated not in reasons:
+                reasons.append(translated)
+        except OSError:
+            pass
+        for fmt in formats:
+            for reason in reasons:
+                text = fmt.replace("%s", reason, 1)
+                if len(text) >= MIN_TEMPLATE_LITERAL:
+                    tmpl = Template((text,))
+                    if tmpl.pattern not in seen:
+                        seen.add(tmpl.pattern)
+                        out.append(tmpl)
+    return out
 
 
 def markers() -> dict[str, list[Template]]:
@@ -327,12 +423,15 @@ def markers() -> dict[str, list[Template]]:
             for key in keys:
                 value = catalog.get(key)
                 if isinstance(value, str):
-                    compiled = _template(value)
+                    compiled = _template(value, MIN_WHOLE_LINE_LITERAL if name in WHOLE_LINE else MIN_TEMPLATE_LITERAL)
                     if compiled is not None and all(p.pattern != compiled.pattern for p in patterns):
                         patterns.append(compiled)
         found[name] = patterns
     for name, texts in LITERAL.items():
         found.setdefault(name, []).extend(Template((text,)) for text in texts)
+    for tmpl in _pacman_lock_templates():
+        if all(p.pattern != tmpl.pattern for p in found["pacman_lock_refused"]):
+            found["pacman_lock_refused"].append(tmpl)
     return found
 
 
@@ -347,12 +446,15 @@ class TerminalTail:
         self.limit = limit
         self.lines: list[str] = []
         self.size = 0
+        # True once a line was dropped: the tail no longer shows the whole run.
+        self.truncated = False
 
     def feed(self, line: str) -> None:
         self.lines.append(line)
         self.size += len(line)
         while self.size > self.limit and self.lines:
             self.size -= len(self.lines.pop(0))
+            self.truncated = True
 
     def text(self) -> str:
         return "".join(self.lines)
@@ -387,8 +489,18 @@ def _refused_lock(lines: list[str], patterns: list[Template]) -> bool:
     return all(LOCK_OWNER.fullmatch(line) for line in lines[1:])
 
 
-def analyze(transcript: str | None, pacman_text: str | None, terminal: str = "") -> dict[str, Any]:
-    """Findings for one run. Booleans are False when neither the transcript nor the terminal says so."""
+def analyze(
+    transcript: str | None,
+    pacman_text: str | None,
+    terminal: str = "",
+    *,
+    terminal_truncated: bool = False,
+) -> dict[str, Any]:
+    """Findings for one run. Booleans are False when neither the transcript nor the terminal says so.
+
+    terminal_truncated says the terminal tail lost its first lines, so it can
+    no longer show that the run printed only the lock refusal.
+    """
     terminal_lines = [line[:MAX_MATCH_CHARS] for line in clean_lines(terminal)] if terminal else []
     transcript_lines = [line[:MAX_MATCH_CHARS] for line in clean_lines(transcript)] if transcript else []
     lines = transcript_lines + terminal_lines
@@ -405,15 +517,33 @@ def analyze(transcript: str | None, pacman_text: str | None, terminal: str = "")
                 # package, AUR, or hook output that merely contains the
                 # sentence never passes for it.
                 body = _script_body(transcript_lines)
-                found[name] = _refused_lock(terminal_lines, patterns) and (
-                    not body or _refused_lock(body, patterns)
+                found[name] = (
+                    not terminal_truncated
+                    and _refused_lock(terminal_lines, patterns)
+                    and (not body or _refused_lock(body, patterns))
                 )
+            elif name in WHOLE_LINE:
+                found[name] = any(pattern.fullmatch(line) for line in lines for pattern in patterns)
             else:
                 found[name] = any(pattern.search(line) for line in lines for pattern in patterns)
     changes = package_changes(pacman_text)
     found["transcript_read"] = transcript is not None
-    found["packages_changed"] = None if changes is None else bool(changes)
+    found["transcript_has_output"] = bool(_script_body(transcript_lines))
+    found["terminal_truncated"] = terminal_truncated
+    # pacman.log is shared by every pacman on the system. Its changes count as
+    # this run's only when this run's own output shows its package step, and
+    # pacman did not refuse that step for a lock another transaction held.
+    # Otherwise they cannot be attributed: never "changed", never "nothing".
+    attributed = bool(found.get("package_step")) and not found.get("pacman_lock_refused")
+    found["changes_unattributed"] = bool(changes) and not attributed
+    if changes is None or found["changes_unattributed"]:
+        found["packages_changed"] = None
+    else:
+        found["packages_changed"] = bool(changes)
+    # Shown and stored: bounded. The names list is complete, so a restart
+    # check never misses a kernel or firmware change past the first 200.
     found["package_changes"] = (changes or [])[:200]
+    found["changed_names"] = list(dict.fromkeys(change.split(" ", 1)[1] for change in changes or []))
     found["change_count"] = 0 if changes is None else len(changes)
     found["warnings"] = warnings(found)
     return found

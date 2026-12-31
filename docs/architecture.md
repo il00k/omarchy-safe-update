@@ -52,10 +52,10 @@ Install copies `lib/osu` into `~/.local/share/omarchy-safe-update` and links `~/
 4. Snapper readiness is checked without root. This app never takes a snapshot: `omarchy update` runs `omarchy-snapshot create` first. With `backup.require_snapshot = true` the install stops here when Snapper or its root config is missing.
 5. Health baseline is recorded for optional checks.
 6. `~/.config` is backed up.
-7. The newest readable root snapshot number and the sizes of `/tmp/omarchy-update.log` and `/var/log/pacman.log` are recorded.
+7. The readable root snapshot numbers and the sizes of `/tmp/omarchy-update.log` and `/var/log/pacman.log` are recorded. Then the Omarchy update lock and the pacman lock are checked again, so another update or pacman transaction that started during the backup, news refresh, or baseline read stops this one before it starts.
 8. `omarchy update -y` runs with no timeout, so a started update is never killed. The phase changes from `preparing` to `installing` only right before it starts. `-y` means the user's single approval in this app is the only prompt, and `OMARCHY_UPDATE_UNATTENDED=1` makes Omarchy print "reboot later" instead of offering a reboot that would end this process before its health checks.
-9. The run's log slices are read. A non-zero exit with no pacman change is reported as "nothing was installed" with the exact reason (package conflict, free space, lock). A non-zero exit after packages changed goes on to health checks and rollback guidance. A zero exit with mise or AUR warnings is reported as **Finished with warnings**.
-10. The snapshot number is compared with the one from before the update.
+9. The run's log slices are read. pacman.log changes count as this run's only when this run's own output shows Omarchy's package step and pacman did not refuse it for a lock. Otherwise they are reported as unattributed: never "nothing was installed" and never "packages changed". The restart check uses every changed package, not only the first 200 kept for display. A non-zero exit with no pacman change is reported as "nothing was installed" with the exact reason (package conflict, free space, lock). A non-zero exit after packages changed goes on to health checks and rollback guidance. A zero exit with mise or AUR warnings is reported as **Finished with warnings**.
+10. The snapshot numbers are compared with the ones from before the update. Only the earliest new snapshot can be Omarchy's pre-update one (see `docs/rollback.md`), and with several that cannot be told apart no number is named.
 11. Enabled Flatpak, Snap, plugin, and theme updates run after Omarchy succeeds.
 12. Health checks run. Failure points at snapshot rollback and config restore.
 

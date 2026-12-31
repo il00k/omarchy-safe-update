@@ -70,7 +70,8 @@ def _run_update(env: TempHome, body: str, lines: str = "foo 1 -> 2", before_appr
     return state, out.getvalue()
 
 
-UPGRADED = 'echo "[2026] [ALPM] upgraded foo (1 -> 2)" >> "$PACMAN"\n'
+# Omarchy prints its package step heading before pacman changes anything.
+UPGRADED = 'echo "Update system packages"\necho "[2026] [ALPM] upgraded foo (1 -> 2)" >> "$PACMAN"\n'
 CONFIGURED = {"strategy": "snapper", "configured": True, "detail": "Snapper is set up."}
 
 
@@ -542,7 +543,7 @@ class SnapshotNumberTests(unittest.TestCase):
     def test_snapper_output_with_superscripts(self) -> None:
         with mock.patch("osu.snapshot.which", return_value=True):
             runner = lambda argv, timeout=15: Result(list(argv), 0, "number\n²\n5\n", "")  # noqa: E731
-            self.assertEqual(snapshot._numbers_from_snapper(runner), [5])
+            self.assertEqual(snapshot._numbers_from_snapper(runner), {5: ""})
 
 
 class LockStateTests(unittest.TestCase):
@@ -613,7 +614,7 @@ class EarlyStopSnapshotTests(unittest.TestCase):
         with TempHome() as env:
             body = f'echo "{ALREADY}"\nexit 1\n'
             with mock.patch("osu.snapshot.snapshot_plan", return_value=dict(CONFIGURED)), mock.patch(
-                "osu.snapshot.newest_snapshots", side_effect=[{"snapper": 5}, {"snapper": 6}]
+                "osu.snapshot.root_snapshots", side_effect=[{"snapper": [5]}, {"snapper": [5, 6]}]
             ) as newest, mock.patch("osu.health.run_checks") as checks:
                 state, _out = _run_update(env, body)
             checks.assert_not_called()
@@ -626,7 +627,7 @@ class EarlyStopSnapshotTests(unittest.TestCase):
     def test_interrupted_before_packages_changed_records_no_snapshot_warning(self) -> None:
         with TempHome() as env:
             with mock.patch("osu.snapshot.snapshot_plan", return_value=dict(CONFIGURED)), mock.patch(
-                "osu.snapshot.newest_snapshots", return_value={"snapper": 5}
+                "osu.snapshot.root_snapshots", return_value={"snapper": [5]}
             ):
                 state, _out = _run_update(env, "exit 130\n")
             self.assertFalse(state["packages_changed"])
@@ -636,7 +637,7 @@ class EarlyStopSnapshotTests(unittest.TestCase):
     def test_a_missing_snapshot_still_warns_once_packages_changed(self) -> None:
         with TempHome() as env:
             with mock.patch("osu.snapshot.snapshot_plan", return_value=dict(CONFIGURED)), mock.patch(
-                "osu.snapshot.newest_snapshots", return_value={"snapper": 5}
+                "osu.snapshot.root_snapshots", return_value={"snapper": [5]}
             ), mock.patch("osu.health.run_checks", return_value=[]):
                 state, _out = _run_update(env, UPGRADED + "exit 130\n")
             self.assertTrue(state["packages_changed"])

@@ -824,10 +824,19 @@ def _install(
     if _cancel_requested():
         return _cancelled_before_install(state)
 
-    # Preflight ran before the backup and the news fetch. Another update that
-    # took the lock since then must stop this one before it starts, so its
-    # package changes and snapshot are never read as this run's.
+    # The baselines come first, so the lock checks below are the last thing
+    # before omarchy update starts.
+    snapshots_before = {} if dry_run else snapshot.root_snapshots(runner)
+    transcript_before = updatelog.mark(updatelog.OMARCHY_UPDATE_LOG)
+    pacman_before = updatelog.mark(updatelog.PACMAN_LOG)
+
+    # Preflight ran before the backup and the news fetch. Another update, or
+    # any pacman transaction, that took its lock since then must stop this one
+    # before it starts, so its package changes and snapshot are never read as
+    # this run's.
     lock = preflight.check_update_lock()
+    if not lock["blocking"]:
+        lock = preflight.check_pacman_lock(runner)
     if lock["blocking"]:
         detail = f"Stopped before omarchy update started: {lock['detail']}. Nothing was installed."
         notify.send(cfg, "Update stopped", detail, event="install_failed", runner=runner)
@@ -846,9 +855,6 @@ def _install(
             retry_needed=False,
         )
 
-    snapshots_before = {} if dry_run else snapshot.newest_snapshots(runner)
-    transcript_before = updatelog.mark(updatelog.OMARCHY_UPDATE_LOG)
-    pacman_before = updatelog.mark(updatelog.PACMAN_LOG)
     _set(
         state,
         phase="installing",
@@ -886,6 +892,7 @@ def _install(
             updatelog.read_since(updatelog.OMARCHY_UPDATE_LOG, transcript_before, owner=os.getuid(), truncated=True),
             updatelog.read_since(updatelog.PACMAN_LOG, pacman_before),
             terminal.text(),
+            terminal_truncated=terminal.truncated,
         )
         if code != 0 and outcome.get("already_running") and not outcome.get("boot_unverified"):
             # This run never got the lock, so any pacman.log change belongs to
@@ -902,7 +909,7 @@ def _install(
         else:
             verdict = snapshot.verify_taken(
                 snapshots_before,
-                snapshot.newest_snapshots(runner),
+                snapshot.root_snapshots(runner),
                 outcome,
                 configured=plan["configured"],
             )
@@ -950,7 +957,7 @@ def _install(
             last_result="install_failed",
         )
     if code != 0:
-        # Packages changed (or pacman.log could not be read), so the system
+        # Packages changed (or pacman.log could not be read or attributed), so the system
         # may be half-updated: check its health and point at the rollback.
         append_history(
             {
@@ -973,8 +980,9 @@ def _install(
             # omarchy update installs AUR packages too; an AUR kernel or driver needs a restart as well.
             updated.extend(str(line) for line in (state.get("categories") or {}).get("aur") or [])
     else:
-        # Only what pacman.log shows changed, never the planned list.
-        updated = [change.split(" ", 1)[1] for change in outcome["package_changes"]]
+        # Only what pacman.log shows this run changed, never the planned list,
+        # and every change, not just the first ones kept for display.
+        updated = [] if outcome.get("changes_unattributed") else list(outcome.get("changed_names") or [])
     if not dry_run:
         if code == 0:
             _advance_news_cutoff(state, _news_since(state))
@@ -1010,7 +1018,12 @@ def _install(
         parts = []
         if code != 0:
             parts.append(reason)
-            if outcome["packages_changed"] is None:
+            if outcome.get("changes_unattributed"):
+                parts.append(
+                    "pacman.log shows package changes this run's output does not account for, "
+                    "so packages may have changed."
+                )
+            elif outcome["packages_changed"] is None:
                 parts.append("pacman.log could not be read, so packages may have changed.")
             else:
                 parts.append(f"{outcome['change_count']} package change(s) were already applied.")

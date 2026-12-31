@@ -34,17 +34,20 @@ The newest backups are kept (`backup.keep`, default 5). The files are readable o
 
 ## After install: was a snapshot taken?
 
-Omarchy continues its update when its snapshot fails, so this app checks afterwards. It reads the newest root snapshot number before and after the update, without sudo, from the first place it can read:
+Omarchy continues its update when its snapshot fails, so this app checks afterwards. It lists the root snapshot numbers before and after the update, without sudo, from the first place it can read:
 
-1. `/.snapshots` (usually readable only by root)
-2. `snapper -c root list` (works only when Snapper allows your user)
+1. `snapper -c root list` (works only when Snapper allows your user; the only source that tells Omarchy's snapshot from snap-pac's)
+2. `/.snapshots` (usually readable only by root)
 3. `/var/lib/omarchy/boot/entries`, the snapshot boot entries Omarchy keeps for systemd-boot
+
+Other snapshots can appear during the same update: snap-pac's pre and post pair around each pacman transaction, a timeline snapshot, or one made by hand. They may already hold package changes, so the newest number is never taken as Omarchy's. Omarchy snapshots before its first package step, so only the earliest new snapshot can be its pre-update one. From every source, a number is named only when Omarchy's output shows it reached its snapshot step (`Create system snapshot`, or a later package step) and the start of that output was not lost. Without that evidence status is **Could not confirm**. The numbers must also run on from the baseline with no gap: a gap means a snapshot from this run was already removed, so the survivor may be a later one, and status then says a snapshot was taken without naming it. When snapper's list is readable, its type and cleanup columns pick Omarchy's (`single`, cleanup `number`): the earliest of that kind, as long as no pacman snapshot and no snapshot of unreadable type came before it. When the list shows new snapshots but none of Omarchy's kind, status is **No snapshot was taken**. From the other sources, which carry no type, a number is named only when exactly one new snapshot appeared and it is the very next number after the baseline. A new boot entry is never named when Omarchy said its own snapshot's boot entry failed. With several and no way to tell them apart, status says a snapshot was taken and points to `omarchy snapshot list` instead of naming one. If Omarchy printed that it continued without a snapshot, no new snapshot is offered for rollback.
 
 If none of these show a new number, it falls back to what Omarchy printed in `/tmp/omarchy-update.log` for this run, in your Omarchy language.
 
 Status then says one of:
 
 - **Omarchy took snapshot N before the update.** The number is stored as `snapshot_number`.
+- **Omarchy took a snapshot, but which one is unclear.** No number is stored; find it with `omarchy snapshot list`.
 - **Omarchy reported a new snapshot** but its number could not be read without sudo. This includes a snapshot whose systemd-boot entry could not be built: the snapshot exists, but it may be missing from the boot menu, so find it with `omarchy snapshot list`.
 - **No snapshot was taken.** Rollback to a snapshot is not offered.
 - **Could not confirm.** Rollback steps are shown, with a note to check the boot menu's snapshot list.

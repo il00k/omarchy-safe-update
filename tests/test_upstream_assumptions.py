@@ -293,10 +293,18 @@ class TranscriptAssumptionTests(unittest.TestCase):
             "boot_unverified": updatelog.ENGLISH["update.bootUnverified"].replace("%1", "omarchy update"),
             "free_space": updatelog.ENGLISH["update.needsFreeSpace"].replace("%1", "10"),
             "already_running": updatelog.ENGLISH["update.alreadyRunning"],
+            "snapshot_started": updatelog.ENGLISH["snapshot.create"],
         }
         for name, sample in samples.items():
             with self.subTest(name=name):
-                self.assertTrue(any(pattern.search(sample) for pattern in found[name]))
+                if name in updatelog.WHOLE_LINE:
+                    self.assertTrue(any(pattern.fullmatch(sample) for pattern in found[name]))
+                else:
+                    self.assertTrue(any(pattern.search(sample) for pattern in found[name]))
+        for key in ("update.signingKeys", "update.systemPackages", "update.removingOrphans"):
+            sample = updatelog.ENGLISH[key]
+            with self.subTest(name="package_step", key=key):
+                self.assertTrue(any(pattern.fullmatch(sample) for pattern in found["package_step"]))
 
 
 if __name__ == "__main__":

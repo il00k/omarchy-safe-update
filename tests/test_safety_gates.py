@@ -399,7 +399,7 @@ class SnapshotTests(unittest.TestCase):
             root_config(env)
             snaps = env.root / "snapshots"
             (snaps / "4").mkdir(parents=True)
-            script(update.update, f"mkdir {snaps / '5'}\necho ran > {update.log}\n")
+            script(update.update, f"echo 'Create system snapshot'\nmkdir {snaps / '5'}\necho ran > {update.log}\n")
             check_now(load(), dry_run=True, runner=PACMAN_IDLE)
             with snapper_present("snapper", "omarchy-snapshot"):
                 state, _out = silent(approve, quiet_cfg(snapshot=True), assume_yes=True, runner=PACMAN_IDLE)
@@ -449,14 +449,14 @@ class SnapshotTests(unittest.TestCase):
 
     def test_verify_compares_the_same_source_before_and_after(self) -> None:
         verify = snapshot.verify_taken
-        taken = verify({"boot-entries": 4}, {"boot-entries": 5})
+        taken = verify({"boot-entries": [4]}, {"boot-entries": [4, 5]}, {"snapshot_started": True})
         self.assertEqual((taken["status"], taken["number"], taken["source"]), ("taken", 5, "boot-entries"))
         # A source readable only after the update proves nothing.
-        self.assertEqual(verify({}, {"snapshots-dir": 9})["status"], "unknown")
+        self.assertEqual(verify({}, {"snapshots-dir": [9]})["status"], "unknown")
         # snapper and /.snapshots are complete lists, so no new number means none was taken.
-        self.assertEqual(verify({"snapshots-dir": 4}, {"snapshots-dir": 4})["status"], "not_taken")
+        self.assertEqual(verify({"snapshots-dir": [4]}, {"snapshots-dir": [4]})["status"], "not_taken")
         # Boot entries can lag, so the transcript decides.
-        lagging = verify({"boot-entries": 4}, {"boot-entries": 4}, {"snapshot_ok": True})
+        lagging = verify({"boot-entries": [4]}, {"boot-entries": [4]}, {"snapshot_ok": True})
         self.assertEqual((lagging["status"], lagging["number"]), ("taken", None))
         failed = verify({}, {}, {"snapshot_failed": True, "snapshot_ok": True})
         self.assertEqual(failed["status"], "not_taken")
@@ -515,7 +515,8 @@ class OmarchyUpdateRunTests(unittest.TestCase):
         state, out = silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
         return update, state, out
 
-    UPGRADED = 'echo "[2026-12-31T10:00:00-0500] [ALPM] upgraded foo (1 -> 2)" >> "$PACMAN"\n'
+    # Omarchy prints its package step heading before pacman changes anything.
+    UPGRADED = 'echo "Update system packages"\necho "[2026-12-31T10:00:00-0500] [ALPM] upgraded foo (1 -> 2)" >> "$PACMAN"\n'
 
     def test_update_runs_with_dash_y_and_an_unattended_environment(self) -> None:
         self.assertEqual(flow.OMARCHY_UPDATE_ARGV, ("omarchy", "update", "-y"))
@@ -682,7 +683,7 @@ class ReviewRoundOneTests(unittest.TestCase):
             "The snapshot was taken but its boot entry could not be built.\nContinuing the update without a snapshot.\n", ""
         )
         self.assertTrue(found["snapshot_boot_entry_failed"])
-        verdict = snapshot.verify_taken({"boot-entries": 4}, {"boot-entries": 4}, found)
+        verdict = snapshot.verify_taken({"boot-entries": [4]}, {"boot-entries": [4]}, found)
         self.assertEqual(verdict["status"], "taken")
         self.assertIn("boot menu entry could not be built", verdict["detail"])
         self.assertIn("omarchy snapshot list", verdict["detail"])
@@ -715,12 +716,14 @@ class ReviewRoundOneTests(unittest.TestCase):
             pacman.write_text("", encoding="utf-8")
             script(
                 update.update,
+                'echo "Update signing keys"\n'
                 f'echo "[2026] [ALPM] upgraded archlinux-keyring (1 -> 2)" >> {pacman}\n'
                 f'echo "error: unresolvable package conflicts detected" > {log}\nexit 1\n',
             )
             check_now(load(), dry_run=True, runner=PACMAN_IDLE)
             state, _out = silent(approve, quiet_cfg(), assume_yes=True, runner=PACMAN_IDLE)
             self.assertEqual(state["label"], "Package conflict")
+            self.assertTrue(state["packages_changed"])
             self.assertNotIn("Nothing was installed", state["detail"])
             self.assertIn("A package conflict stopped the update", state["detail"])
 
@@ -755,11 +758,13 @@ class GeminiReviewRoundOneTests(unittest.TestCase):
         with TempHome() as env:
             (env.root / "modules" / platform.release() / "modules.builtin").unlink()
             body = (
+                'echo "Update system packages"\n'
                 'echo "[2026] [ALPM] upgraded linux (1 -> 2)" >> "$PACMAN"\n'
                 "echo \"The update is not finished: its boot files did not pass verification (see above). "
                 "Do not reboot until omarchy update completes.\" > \"$LOG\"\nexit 1\n"
             )
             state, _out = self._run(env, body, "linux 1 -> 2")
+            self.assertTrue(state["packages_changed"])
             self.assertFalse(state["reboot_needed"])
             self.assertNotIn("Restart to finish", state["detail"])
             self.assertEqual(state["detail"].count("verify the updated boot files"), 1)
@@ -767,10 +772,14 @@ class GeminiReviewRoundOneTests(unittest.TestCase):
 
     def test_a_failed_update_reports_only_what_pacman_changed(self) -> None:
         with TempHome() as env:
-            body = 'echo "[2026] [ALPM] upgraded archlinux-keyring (1 -> 2)" >> "$PACMAN"\nexit 1\n'
+            body = (
+                'echo "Update signing keys"\n'
+                'echo "[2026] [ALPM] upgraded archlinux-keyring (1 -> 2)" >> "$PACMAN"\nexit 1\n'
+            )
             before = flow._news_since(load_state())
             state, _out = self._run(env, body, "glibc 1 -> 2")
             # glibc was planned but never installed, so it asks for no restart.
+            self.assertTrue(state["packages_changed"])
             self.assertFalse(state["reboot_needed"])
             self.assertEqual(flow._news_since(state), before)
             self.assertTrue(state["pending_items"])
@@ -778,7 +787,7 @@ class GeminiReviewRoundOneTests(unittest.TestCase):
 
     def test_numeric_snapshot_with_a_failed_boot_entry_says_so(self) -> None:
         found = {"snapshot_boot_entry_failed": True, "snapshot_failed": True}
-        verdict = snapshot.verify_taken({"snapshots-dir": 4}, {"snapshots-dir": 5}, found)
+        verdict = snapshot.verify_taken({"snapshots-dir": [4]}, {"snapshots-dir": [4, 5]}, found)
         self.assertEqual((verdict["status"], verdict["number"]), ("taken", 5))
         self.assertIn("boot menu entry could not be built", verdict["detail"])
 
@@ -851,10 +860,10 @@ class UpdateLogTests(unittest.TestCase):
         self.assertEqual(updatelog.package_changes(text), ["upgraded linux", "removed oldpkg"])
         self.assertEqual(updatelog.package_changes(""), [])
         self.assertIsNone(updatelog.package_changes(None))
-        found = updatelog.analyze(None, text)
+        found = updatelog.analyze("Update system packages\n", text)
         self.assertTrue(found["packages_changed"])
-        self.assertFalse(found["transcript_read"])
         self.assertEqual(found["warnings"], [])
+        self.assertFalse(updatelog.analyze(None, text)["transcript_read"])
 
 
 FEED = """<?xml version="1.0" encoding="utf-8"?>
