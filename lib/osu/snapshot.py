@@ -36,9 +36,10 @@ CREATE_ARGV = (
 MAX_SCRIPT_BYTES = 512 * 1024
 MAX_HOOK_BYTES = 64 * 1024
 SNAPPER_CONFIG_DIR = Path("/etc/snapper/configs")
-# Lowest precedence first: a hook in /etc/pacman.d/hooks replaces the
-# packaged hook of the same file name, the way pacman resolves them.
-HOOK_DIRS = (Path("/usr/share/libalpm/hooks"), Path("/etc/pacman.d/hooks"))
+PACMAN_CONF = Path("/etc/pacman.conf")
+MAX_CONF_BYTES = 256 * 1024
+SYSTEM_HOOK_DIR = Path("/usr/share/libalpm/hooks")
+DEFAULT_HOOK_DIR = Path("/etc/pacman.d/hooks")
 
 
 def omarchy_update_script() -> str | None:
@@ -72,10 +73,40 @@ def _code_lines(text: str, comment: str) -> list[str]:
     return lines
 
 
-def effective_hooks() -> dict[str, Path]:
-    """Hook files pacman would load, by file name, with /etc overriding /usr/share."""
+def hook_dirs(conf: Path | None = None) -> tuple[Path, ...]:
+    """Hook folders in pacman's precedence order, lowest first.
+
+    pacman always reads the packaged hooks first, then every HookDir from
+    pacman.conf's [options] in order (or /etc/pacman.d/hooks when none is
+    set). A later folder's hook replaces an earlier one of the same name.
+    """
+    path = conf or PACMAN_CONF
+    configured: list[Path] = []
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read(MAX_CONF_BYTES).decode("utf-8", "replace")
+    except OSError:
+        text = ""
+    section = ""
+    for line in _code_lines(text, "#"):
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            continue
+        if section != "options" or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key == "HookDir":
+            for word in value.split():
+                if word.startswith("/"):
+                    configured.append(Path(word))
+    folders = [SYSTEM_HOOK_DIR, *(configured or [DEFAULT_HOOK_DIR])]
+    return tuple(dict.fromkeys(folders))
+
+
+def effective_hooks(folders: tuple[Path, ...] | None = None) -> dict[str, Path]:
+    """Hook files pacman would load, by file name, later folders overriding earlier ones."""
     hooks: dict[str, Path] = {}
-    for folder in HOOK_DIRS:
+    for folder in folders if folders is not None else hook_dirs():
         try:
             entries = sorted(folder.iterdir())
         except OSError:
@@ -103,19 +134,24 @@ def _hook_text(path: Path) -> str:
 
 
 def _invokes_snap_pac_pre(value: str) -> bool:
-    """True when an Exec line runs snap-pac with `pre` as its first argument."""
-    words = value.split("#", 1)[0].split()
-    for index, word in enumerate(words[:-1]):
-        if word.rsplit("/", 1)[-1] == "snap-pac" and words[index + 1] == "pre":
-            return True
-    return False
+    """True only when the Exec program itself is snap-pac and its first argument is `pre`.
+
+    pacman splits Exec into argv on whitespace. A wrapper such as
+    `/usr/bin/echo snap-pac pre` or `/bin/sh -c ...` does not count.
+    """
+    words = value.split()
+    return len(words) >= 2 and words[0].rsplit("/", 1)[-1] == "snap-pac" and words[1] == "pre"
 
 
 def _covers_every_upgrade(trigger: dict[str, list[str]]) -> bool:
+    targets = trigger.get("Target", [])
+    if any(target.startswith("!") for target in targets):
+        # A negated target excludes packages, so some upgrades skip the snapshot.
+        return False
     return (
         trigger.get("Type", [""])[-1] == "Package"
         and "Upgrade" in trigger.get("Operation", [])
-        and "*" in trigger.get("Target", [])
+        and "*" in targets
     )
 
 

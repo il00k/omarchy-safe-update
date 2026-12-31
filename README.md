@@ -64,7 +64,7 @@ If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-updat
 | See status | `omarchy-safe-update status` |
 | Check now | `omarchy-safe-update check` |
 | See status and approve | Click the bar icon, or run `omarchy-safe-update window` |
-| Acknowledge blocking Arch news | Choose **Acknowledge news** in the status window, or run `omarchy-safe-update ack-news` |
+| Acknowledge blocking Arch news | Choose **Acknowledge news** in the status window, or run `omarchy-safe-update ack-news` (add `--id <post_id>` to acknowledge only specific posts) |
 | Recover an interrupted update | `omarchy-safe-update recover` |
 | Cancel before install starts | Right-click the bar icon, or run `omarchy-safe-update cancel` |
 | Pause | `omarchy-safe-update pause 1d` |

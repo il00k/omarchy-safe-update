@@ -70,7 +70,7 @@ class ProgressTests(unittest.TestCase):
             checker = env.root / "checkupdates"
             checker.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             checker.chmod(0o755)
-            os.environ["OSU_CHECKUPDATES"] = str(checker)
+            env.use_check("checkupdates", str(checker))
 
             def runner(argv, timeout=60, **kwargs):
                 if argv[0] == str(checker) or argv[0].endswith("checkupdates"):
@@ -96,7 +96,7 @@ class ProgressTests(unittest.TestCase):
             checker = env.root / "checkupdates"
             checker.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             checker.chmod(0o755)
-            os.environ["OSU_CHECKUPDATES"] = str(checker)
+            env.use_check("checkupdates", str(checker))
 
             def runner(argv, timeout=60, **kwargs):
                 if argv[0] == str(checker) or argv[0].endswith("checkupdates"):

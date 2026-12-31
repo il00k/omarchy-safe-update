@@ -63,7 +63,7 @@ class _SameHostHTTPSRedirect(HTTPRedirectHandler):
         if not valid_http_url(newurl):
             raise FeedError("the news feed redirected to an invalid address")
         target = urlsplit(newurl)
-        if target.username or target.password:
+        if "@" in target.netloc or target.username is not None or target.password is not None:
             raise FeedError("the news feed redirected to an address with credentials")
         if target.scheme != "https" or target.hostname != self.hostname or (target.port or 443) != (self.port or 443):
             raise FeedError("the news feed redirected to another site")
@@ -125,7 +125,9 @@ def parse_feed(raw: bytes) -> list[dict[str, Any]]:
     items = []
     for node in root.findall("./channel/item"):
         title = _text(node.find("title"), 200)
-        link = safe_link(_text(node.find("link"), 300))
+        link_node = node.find("link")
+        # The raw text: cleaning it first could turn a bad link into a different address.
+        link = safe_link(link_node.text if link_node is not None else "")
         summary = _text(node.find("description"), 600)
         if not title:
             continue
@@ -148,10 +150,15 @@ def evaluate(
     since: datetime,
     acknowledged: set[str],
 ) -> dict[str, Any]:
-    """Mark items newer than `since` that need manual intervention and are not acknowledged."""
+    """Mark items newer than `since` that need manual intervention and are not acknowledged.
+
+    Every item in the window is inspected, so an intervention post cannot be
+    pushed out by newer posts. The KEEP_ITEMS newest are kept for display,
+    plus every blocking post past them.
+    """
     kept = []
     blocking = False
-    for item in items[:KEEP_ITEMS]:
+    for index, item in enumerate(items):
         published = item.get("published") or ""
         try:
             recent = datetime.fromisoformat(published) > since
@@ -159,7 +166,8 @@ def evaluate(
             recent = True
         needs_ack = recent and item["manual_intervention"] and item["id"] not in acknowledged
         blocking = blocking or needs_ack
-        kept.append({**item, "recent": recent, "blocking": needs_ack, "acknowledged": item["id"] in acknowledged})
+        if index < KEEP_ITEMS or needs_ack:
+            kept.append({**item, "recent": recent, "blocking": needs_ack, "acknowledged": item["id"] in acknowledged})
     return {"arch_news_items": kept, "arch_news_blocking": blocking}
 
 

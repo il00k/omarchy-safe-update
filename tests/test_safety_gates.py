@@ -48,8 +48,8 @@ def runner_for(responses: dict[tuple[str, ...], tuple[int, str]]):
     return runner
 
 
-PACMAN_IDLE = runner_for({("pgrep", "-x", "pacman"): (1, "")})
-PACMAN_BUSY = runner_for({("pgrep", "-x", "pacman"): (0, "4242\n")})
+PACMAN_IDLE = runner_for({("/usr/bin/pgrep", "-x", "pacman"): (1, "")})
+PACMAN_BUSY = runner_for({("/usr/bin/pgrep", "-x", "pacman"): (0, "4242\n")})
 
 
 def script(path: Path, body: str) -> Path:
@@ -74,7 +74,7 @@ class Updatable:
         self.log = env.root / "update.log"
         self.checker = script(env.root / "checkupdates", "".join(f"echo '{line}'\n" for line in lines.split("\n")))
         self.update = script(env.root / "omarchy-update", f"echo ran > {self.log}\n")
-        os.environ["OSU_CHECKUPDATES"] = str(self.checker)
+        env.use_check("checkupdates", str(self.checker))
         env.omarchy_update = self.update
 
 
@@ -160,7 +160,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_only_pgrep_status_1_means_pacman_is_not_running(self) -> None:
         for code in (2, 3, 124, 127, -9):
-            unknown = runner_for({("pgrep", "-x", "pacman"): (code, "")})
+            unknown = runner_for({("/usr/bin/pgrep", "-x", "pacman"): (code, "")})
             self.assertTrue(recovery.pacman_running(unknown), code)
         self.assertFalse(recovery.pacman_running(PACMAN_IDLE))
         self.assertTrue(recovery.pacman_running(PACMAN_BUSY))
@@ -174,7 +174,7 @@ class RecoveryTests(unittest.TestCase):
         with TempHome() as env:
             (env.root / "db.lck").write_text("", encoding="utf-8")
             for code in (124, 127, 2):
-                found = recovery.detect({"phase": "idle"}, runner_for({("pgrep", "-x", "pacman"): (code, "")}))
+                found = recovery.detect({"phase": "idle"}, runner_for({("/usr/bin/pgrep", "-x", "pacman"): (code, "")}))
                 self.assertFalse(found["stale_lock"], code)
                 self.assertNotIn("sudo rm", " ".join(found["steps"]))
 
@@ -214,7 +214,7 @@ class RecoveryTests(unittest.TestCase):
     def test_tick_reports_interrupted_update_and_skips_the_check(self) -> None:
         with TempHome() as env:
             marker = env.root / "checked"
-            os.environ["OSU_CHECKUPDATES"] = str(script(env.root / "checkupdates", f"touch {marker}\n"))
+            env.use_check("checkupdates", str(script(env.root / "checkupdates", f"touch {marker}\n")))
             self._stuck()
             state = tick(load(), dry_run=True, runner=PACMAN_IDLE)
             self.assertEqual(state["label"], "Interrupted")
@@ -866,7 +866,7 @@ class HealthTests(unittest.TestCase):
             cfg["health"]["failed_units"] = True
             calls = {"n": 0}
             failed_after = runner_for({("systemctl", "--failed"): (0, self.FAILED), ("systemctl", "--user", "--failed"): (0, "")})
-            clean = runner_for({("pgrep", "-x", "pacman"): (1, ""), ("systemctl", "--user", "--failed"): (0, "")})
+            clean = runner_for({("/usr/bin/pgrep", "-x", "pacman"): (1, ""), ("systemctl", "--user", "--failed"): (0, "")})
 
             def runner(argv, timeout=60, **kwargs):
                 # The baseline runs before the update, health after it.
@@ -1368,6 +1368,13 @@ class NoSafetyGateEnvOverrideTests(unittest.TestCase):
         "OSU_DISK_PATH",
         "OSU_ETC_DIR",
         "OSU_MODULES_DIR",
+        "OSU_CHECKUPDATES",
+        "OSU_AUR_CHECK",
+        "OSU_MISE_CHECK",
+        "OSU_FLATPAK_CHECK",
+        "OSU_SNAP_CHECK",
+        "OSU_FIRMWARE_CHECK",
+        "OSU_ORPHAN_CHECK",
     )
 
     def test_production_code_reads_no_safety_gate_overrides(self) -> None:

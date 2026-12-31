@@ -48,9 +48,24 @@ def _unit_line_safe(value: str) -> bool:
     return bool(value) and not any(char < " " or char >= "\x7f" for char in value)
 
 
+# systemd splits ExecStart on whitespace and reads quotes, backslashes, and
+# % specifiers itself. A leading @ - + ! or : changes how it runs the command.
+EXEC_UNSAFE_CHARS = frozenset(" \t\"'`\\%;")
+EXEC_PREFIX_CHARS = frozenset("@-+!:")
+
+
+def _executable_safe(value: str) -> bool:
+    """True only for a path systemd would run exactly as written, with no prefix."""
+    return (
+        _unit_line_safe(value)
+        and value[0] not in EXEC_PREFIX_CHARS
+        and not any(char in EXEC_UNSAFE_CHARS or char.isspace() for char in value)
+    )
+
+
 def executable() -> str:
     override = os.environ.get("OSU_EXECUTABLE")
-    if override and _unit_line_safe(override):
+    if override and _executable_safe(override):
         return override
     candidate = user_bin() / "omarchy-safe-update"
     if candidate.exists():
@@ -60,8 +75,8 @@ def executable() -> str:
 
 def render_units(cfg: dict[str, Any]) -> dict[str, str]:
     exe = executable()
-    if not _unit_line_safe(exe):
-        raise ValueError("the omarchy-safe-update path contains characters a unit file cannot hold")
+    if not _executable_safe(exe):
+        raise ValueError("the omarchy-safe-update path contains characters a unit file cannot hold safely")
     calendar = cfg["schedule"]["on_calendar"]
     delay = cfg["schedule"]["randomized_delay"]
     retry = int(cfg["schedule"]["retry_minutes"])

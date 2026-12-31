@@ -7,6 +7,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from osu.news import UNSAFE_RE
 from osu.paths import config_file
 from osu.validate import valid_http_url, valid_name, valid_port, valid_process
 
@@ -124,6 +125,20 @@ def _as_int(value: Any, name: str, minimum: int, maximum: int) -> int:
     return value
 
 
+MAX_CHECK_NAME = 128
+
+
+def _check_label(value: Any, index: int) -> str:
+    """A health check's display name: printed to terminals and the bar, so plain text only."""
+    if not isinstance(value, str):
+        raise ConfigError(f"health.checks[{index}] name must be text")
+    if len(value) > MAX_CHECK_NAME:
+        raise ConfigError(f"health.checks[{index}] name is longer than {MAX_CHECK_NAME} characters")
+    if UNSAFE_RE.search(value):
+        raise ConfigError(f"health.checks[{index}] name contains control or bidi characters")
+    return value.strip()
+
+
 def _parse_hhmm(value: str, name: str) -> str:
     if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
         raise ConfigError(f"{name} must look like HH:MM")
@@ -198,7 +213,7 @@ def validate(cfg: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(item, dict):
             raise ConfigError(f"health.checks[{index}] must be a table")
         kind = item.get("type")
-        name = item.get("name", "")
+        name = _check_label(item.get("name", ""), index)
         required = bool(item.get("required", False))
         if kind == "service":
             if not isinstance(name, str) or not valid_name(name):

@@ -8,6 +8,18 @@ from pathlib import Path
 from unittest import mock
 
 
+# Check command name -> the osu.check constant that holds its argv.
+CHECK_COMMANDS = {
+    "checkupdates": "CHECKUPDATES_ARGV",
+    "aur": "AUR_HELPERS",
+    "mise": "MISE_ARGV",
+    "flatpak": "FLATPAK_ARGV",
+    "snap": "SNAP_ARGV",
+    "firmware": "FIRMWARE_ARGV",
+    "orphans": "ORPHAN_ARGV",
+}
+
+
 class TempHome:
     def __init__(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -26,6 +38,7 @@ class TempHome:
         self.download_cmd: Path | None = None
         self.news_fetcher = None
         self.interactive = True
+        self.checks: dict[str, Path] = {}
 
     def __enter__(self) -> "TempHome":
         mapping = {
@@ -42,6 +55,10 @@ class TempHome:
         # The temp folder may sit on a small tmpfs; disk tests patch this lower.
         self._patch("osu.conditions.disk_free_gb", return_value=500.0)
         self._safety_gate_patches()
+        # No update check reaches the host's real tools unless a test asks for one.
+        for name in CHECK_COMMANDS:
+            self.use_check(name, self.root / "missing" / name)
+        self.checks.clear()
         # Host-independent defaults for the wait conditions and health scans.
         # Tests that need a battery, a metered network, or a pacnew file
         # change these files, or call set_metered().
@@ -69,6 +86,14 @@ class TempHome:
         self.nmcli.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         self.nmcli.chmod(0o755)
         return self.nmcli
+
+    def use_check(self, name: str, path: Path | str) -> Path:
+        """Make one update check run the script at path instead of the real tool."""
+        command = Path(path)
+        argv = (str(command),)
+        self._patch(f"osu.check.{CHECK_COMMANDS[name]}", (argv,) if name == "aur" else argv)
+        self.checks[name] = command
+        return command
 
     def _patch(self, target: str, *args, **kwargs):
         patcher = mock.patch(target, *args, **kwargs)
@@ -117,7 +142,9 @@ class TempHome:
         self._patch("osu.flow._interactive_terminal", side_effect=lambda: self.interactive)
         self._patch("osu.snapshot.omarchy_update_script", side_effect=update_script)
         self._patch("osu.snapshot.SNAPPER_CONFIG_DIR", self.root / "snapper-configs")
-        self._patch("osu.snapshot.HOOK_DIRS", (self.root / "usr-alpm-hooks", self.root / "alpm-hooks"))
+        self._patch("osu.snapshot.SYSTEM_HOOK_DIR", self.root / "usr-alpm-hooks")
+        self._patch("osu.snapshot.DEFAULT_HOOK_DIR", self.root / "alpm-hooks")
+        self._patch("osu.snapshot.PACMAN_CONF", self.root / "pacman.conf")
         self._patch("osu.recovery.PACMAN_LOCK", self.root / "db.lck")
         self._patch("osu.download.download_system", side_effect=download_system)
         self._patch("osu.check.arch_news", side_effect=arch_news)

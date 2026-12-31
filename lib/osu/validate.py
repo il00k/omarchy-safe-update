@@ -19,7 +19,7 @@ def valid_process(value: str) -> bool:
 
 
 def valid_port(value: int) -> bool:
-    return isinstance(value, int) and 1 <= value <= 65535
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 65535
 
 
 def valid_http_url(value: str) -> bool:
@@ -36,7 +36,8 @@ def valid_http_url(value: str) -> bool:
         return False
     if parsed.scheme not in {"http", "https"}:
         return False
-    if parsed.username or parsed.password:
+    # Any userinfo, even an empty one such as "https://@host/", is refused.
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
         return False
     host = parsed.hostname or ""
     if not host or not HOST_RE.fullmatch(host):

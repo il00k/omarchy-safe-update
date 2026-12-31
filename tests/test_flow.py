@@ -39,15 +39,15 @@ def fake_runner(mapping):
 class FlowTests(unittest.TestCase):
     def test_check_counts_aur_and_mise(self) -> None:
         with TempHome() as env:
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            os.environ["OSU_AUR_CHECK"] = str(env.root / "aur")
-            os.environ["OSU_MISE_CHECK"] = str(env.root / "mise")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_AUR_CHECK"]).write_text("#!/bin/sh\necho 'bar 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_MISE_CHECK"]).write_text("#!/bin/sh\necho 'node 1 -> 2'\n", encoding="utf-8")
-            for name in ("OSU_CHECKUPDATES", "OSU_AUR_CHECK", "OSU_MISE_CHECK"):
-                Path(os.environ[name]).chmod(0o755)
-            # collect() uses which()/env overrides that call the override as argv[0]
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.use_check("aur", str(env.root / "aur"))
+            env.use_check("mise", str(env.root / "mise"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["aur"].write_text("#!/bin/sh\necho 'bar 1 -> 2'\n", encoding="utf-8")
+            env.checks["mise"].write_text("#!/bin/sh\necho 'node 1 -> 2'\n", encoding="utf-8")
+            for name in ("checkupdates", "aur", "mise"):
+                env.checks[name].chmod(0o755)
+            # collect() runs each patched check command as argv[0]
             # through runner. Default runner executes the scripts.
             state = check_now(load(), dry_run=True)
             self.assertGreaterEqual(state["pending_count"], 3)
@@ -59,7 +59,7 @@ class FlowTests(unittest.TestCase):
             script = env.root / "checkupdates"
             script.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             script.chmod(0o755)
-            os.environ["OSU_CHECKUPDATES"] = str(script)
+            env.use_check("checkupdates", str(script))
             called = env.root / "downloaded"
             env.download_cmd = env.root / "download"
             env.download_cmd.write_text(f"#!/bin/sh\ntouch {called}\n", encoding="utf-8")
@@ -97,9 +97,9 @@ class FlowTests(unittest.TestCase):
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
             env.omarchy_update = mock
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             # Pretend snapper exists by skipping snapshot requirement.
             cfg = load()
             cfg["backup"]["require_snapshot"] = False
@@ -115,9 +115,9 @@ class FlowTests(unittest.TestCase):
 
     def test_cancel_before_install(self) -> None:
         with TempHome() as env:
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             check_now(load(), dry_run=True)
             state = cancel()
             self.assertIn("Cancelled", state["detail"])
@@ -134,7 +134,7 @@ class FlowTests(unittest.TestCase):
             checker = env.root / "checkupdates"
             checker.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             checker.chmod(0o755)
-            os.environ["OSU_CHECKUPDATES"] = str(checker)
+            env.use_check("checkupdates", str(checker))
             ready = check_now(load(), dry_run=True)
             self.assertEqual(ready["phase"], "ready")
             from osu.state import load_state, save_state
@@ -182,7 +182,7 @@ class FlowTests(unittest.TestCase):
             checker = env.root / "checkupdates"
             checker.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             checker.chmod(0o755)
-            os.environ["OSU_CHECKUPDATES"] = str(checker)
+            env.use_check("checkupdates", str(checker))
             from osu.flow import _held_note
 
             self.assertEqual(_held_note(1, "plugin"), "1 plugin update is available and stays notify-only.")
@@ -199,7 +199,7 @@ class FlowTests(unittest.TestCase):
             checker = env.root / "checkupdates"
             checker.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             checker.chmod(0o755)
-            os.environ["OSU_CHECKUPDATES"] = str(checker)
+            env.use_check("checkupdates", str(checker))
             state = check_now(load(), dry_run=True)
             self.assertFalse(state["retry_needed"])
             idle = tick(load(), retry=True, dry_run=True)
@@ -224,20 +224,20 @@ class FlowTests(unittest.TestCase):
             script = env.root / "mise"
             script.write_text("#!/bin/sh\necho 'All tools are up to date'\n", encoding="utf-8")
             script.chmod(0o755)
-            os.environ["OSU_MISE_CHECK"] = str(script)
+            env.use_check("mise", str(script))
             self.assertEqual(check_mise(), [])
 
     def test_firmware_only_is_a_notice_not_an_install(self) -> None:
         with TempHome() as env:
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
-            os.environ["OSU_FIRMWARE_CHECK"] = str(env.root / "firmware")
-            Path(os.environ["OSU_FIRMWARE_CHECK"]).write_text(
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
+            env.use_check("firmware", str(env.root / "firmware"))
+            env.checks["firmware"].write_text(
                 "#!/bin/sh\necho '{\"Devices\":[{\"Name\":\"SSD\"}]}'\n",
                 encoding="utf-8",
             )
-            Path(os.environ["OSU_FIRMWARE_CHECK"]).chmod(0o755)
+            env.checks["firmware"].chmod(0o755)
             cfg = load()
             cfg["categories"]["firmware"] = True
             state = check_now(cfg, dry_run=True)
@@ -259,9 +259,9 @@ class FlowTests(unittest.TestCase):
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
             env.omarchy_update = mock
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             cfg = load()
             cfg["backup"]["require_snapshot"] = False
             cfg["health"]["network"] = False
@@ -281,9 +281,9 @@ class FlowTests(unittest.TestCase):
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
             env.omarchy_update = mock
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             cfg = load()
             cfg["backup"]["require_snapshot"] = False
             cfg["health"]["network"] = False
@@ -307,7 +307,7 @@ class FlowTests(unittest.TestCase):
             script = env.root / "checkupdates"
             script.write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
             script.chmod(0o755)
-            os.environ["OSU_CHECKUPDATES"] = str(script)
+            env.use_check("checkupdates", str(script))
             cfg = load()
             cfg["backup"]["require_snapshot"] = False
             cfg["health"]["network"] = False
@@ -348,9 +348,9 @@ class FlowTests(unittest.TestCase):
             mock.write_text(f"#!/bin/sh\necho ran > {log}\n", encoding="utf-8")
             mock.chmod(0o755)
             env.omarchy_update = mock
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             cfg = load()
             cfg["backup"]["require_snapshot"] = False
             cfg["health"]["network"] = False
@@ -381,9 +381,9 @@ class FlowTests(unittest.TestCase):
             flatpak.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             flatpak.chmod(0o755)
             os.environ["PATH"] = f"{bindir}:{os.environ.get('PATH', '')}"
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             cfg = load()
             cfg["backup"]["require_snapshot"] = False
             cfg["categories"]["flatpak"] = True
@@ -415,9 +415,9 @@ class FlowTests(unittest.TestCase):
             mock.write_text("#!/bin/sh\nexit 7\n", encoding="utf-8")
             mock.chmod(0o755)
             env.omarchy_update = mock
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\necho 'foo 1 -> 2'\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             cfg = load()
             cfg["backup"]["require_snapshot"] = False
             cfg["health"]["network"] = False
@@ -521,9 +521,9 @@ class FlowTests(unittest.TestCase):
 
     def test_cli_dry_run_and_status(self) -> None:
         with TempHome() as env:
-            os.environ["OSU_CHECKUPDATES"] = str(env.root / "checkupdates")
-            Path(os.environ["OSU_CHECKUPDATES"]).write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
-            Path(os.environ["OSU_CHECKUPDATES"]).chmod(0o755)
+            env.use_check("checkupdates", str(env.root / "checkupdates"))
+            env.checks["checkupdates"].write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
+            env.checks["checkupdates"].chmod(0o755)
             self.assertEqual(main(["status"]), 0)
             self.assertEqual(main(["check", "--dry-run"]), 0)
             state = load_state()

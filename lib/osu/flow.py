@@ -380,7 +380,7 @@ def approve(
             save_state(state)
             return state
         if state.get("phase") not in {"ready", "waiting", "failed"}:
-            print(state.get("detail") or "Nothing to approve.")
+            print(news.safe_text(state.get("detail")) or "Nothing to approve.")
             return state
         blocking_news = news.blocking_items(state)
         if blocking_news:
@@ -392,7 +392,7 @@ def approve(
         if state.get("packages"):
             print("Packages:")
             for line in state["packages"][:40]:
-                print(f"  {line}")
+                print(f"  {news.safe_text(line, 300)}")
             extra = len(state["packages"]) - 40
             if extra > 0:
                 print(f"  ... and {extra} more")
@@ -423,7 +423,7 @@ def approve(
         if _cancel_requested() or state.get("cancel_requested") or state.get("detail") == "Cancelled. Nothing was installed.":
             return _cancelled_before_install(state)
         if state.get("phase") not in {"ready", "waiting", "failed"}:
-            print(state.get("detail") or "Nothing to approve.")
+            print(news.safe_text(state.get("detail")) or "Nothing to approve.")
             return state
         if (state.get("last_check") or "") != reviewed_check or list(state.get("packages") or []) != reviewed_packages:
             print("The update list changed while approval was open. Review it and approve again.")
@@ -628,8 +628,11 @@ def _install(
             if not ok:
                 return _snapshot_stopped(cfg, state, detail, runner)
             state["snapshot_detail"] = detail
-        if _cancel_requested():
-            return _cancelled_before_install(state)
+
+    # Last chance to cancel, on every snapshot path, before the install phase
+    # is saved and omarchy update starts.
+    if _cancel_requested():
+        return _cancelled_before_install(state)
 
     _set(
         state,
@@ -854,12 +857,33 @@ def recover(*, runner: Runner = run) -> tuple[int, dict[str, Any]]:
         return 1, load_state()
 
 
-def acknowledge_news(*, assume_yes: bool = False, confirmer: Callable[[str], bool] | None = None) -> tuple[int, dict[str, Any]]:
-    """Mark the current blocking Arch news posts as read so approve can continue."""
+def acknowledge_news(
+    *,
+    assume_yes: bool = False,
+    confirmer: Callable[[str], bool] | None = None,
+    ids: list[str] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Mark blocking Arch news posts as read so approve can continue.
+
+    With ids, only the blocking posts with those ids are acknowledged. A post
+    that arrives later, or any other blocking post, keeps blocking approve.
+    """
+    wanted = {str(value) for value in ids or [] if str(value).strip()}
+    if ids is not None and not wanted:
+        print("No Arch news post id was given. Nothing was acknowledged.")
+        return 1, load_state()
     with exclusive_lock():
         state = load_state()
         items = news.blocking_items(state)
-        if not items:
+        if ids is not None:
+            unknown = wanted - {item["id"] for item in items}
+            items = [item for item in items if item["id"] in wanted]
+            if unknown:
+                print(f"Ignoring {len(unknown)} id(s) that match no blocking Arch news post.")
+            if not items:
+                print("None of the given ids match a blocking Arch news post. Nothing was acknowledged.")
+                return 1, state
+        elif not items:
             print("No Arch news post is waiting for acknowledgement.")
             return 0, state
         print("These Arch news posts ask for manual intervention:")
@@ -871,17 +895,26 @@ def acknowledge_news(*, assume_yes: bool = False, confirmer: Callable[[str], boo
             return 1, load_state()
     with exclusive_lock():
         state = load_state()
-        ids = {item["id"] for item in items}
-        acked = list(dict.fromkeys([*(state.get("arch_news_acknowledged_ids") or []), *sorted(ids)]))[-100:]
+        # Only posts that were shown and are still blocking now. A post that
+        # arrived while the prompt was open was not shown, so it keeps blocking.
+        shown = {item["id"] for item in items}
+        acked_ids = {item["id"] for item in news.blocking_items(state)} & shown
+        if not acked_ids:
+            print("Those Arch news posts no longer need acknowledgement.")
+            return (0 if not state.get("arch_news_blocking") else 1), state
+        acked = list(dict.fromkeys([*(state.get("arch_news_acknowledged_ids") or []), *sorted(acked_ids)]))[-100:]
         state["arch_news_items"] = [
-            {**item, "blocking": False, "acknowledged": True} if item["id"] in ids else item
+            {**item, "blocking": False, "acknowledged": True} if item.get("id") in acked_ids else item
             for item in state.get("arch_news_items") or []
         ]
         state["arch_news_blocking"] = any(item.get("blocking") for item in state["arch_news_items"])
         state["arch_news_acknowledged_ids"] = acked
-        append_history({"event": "ack_news", "ids": sorted(ids)})
+        append_history({"event": "ack_news", "ids": sorted(acked_ids)})
         save_state(state)
-        print("Acknowledged. You can approve the update now.")
+        if state["arch_news_blocking"]:
+            print("Acknowledged. Another Arch news post still needs reading before you can approve.")
+        else:
+            print("Acknowledged. You can approve the update now.")
         return 0, state
 
 

@@ -12,6 +12,8 @@ from osu.runner import Result, run
 Runner = Callable[..., Result]
 
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
+# Absolute, so a pgrep earlier on this user's PATH cannot report "not running".
+PGREP = "/usr/bin/pgrep"
 # Phases in which pacman may have touched the system. Seeing one on the next
 # run means the process that set it is gone. "preparing" is not one of them:
 # it covers the backup and the snapshot prompt, before omarchy update starts.
@@ -25,7 +27,7 @@ def pacman_lock() -> Path:
 def pacman_running(runner: Runner = run) -> bool:
     """True unless pgrep confirms no pacman runs. Fails closed: unknown counts as running."""
     try:
-        result = runner(["pgrep", "-x", "pacman"], timeout=5)
+        result = runner([PGREP, "-x", "pacman"], timeout=5)
     except OSError:
         return True
     # pgrep exits 1 only when nothing matched. 2, 3, 124 (timeout), 127

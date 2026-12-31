@@ -127,8 +127,8 @@ def run_menu(*, from_desktop: bool = False, input_fn: InputFn = input) -> int:
             return 0
         if choice == "1":
             state = flow.check_now(load())
-            print(state.get("label"))
-            print(state.get("detail"))
+            print(safe_text(state.get("label")))
+            print(safe_text(state.get("detail")))
         elif choice == "2":
             flow.approve(load())
         elif choice == "3":

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -12,6 +14,8 @@ from osu.config import ConfigError, load
 from osu.news import safe_text
 from osu.paths import config_file
 from osu.state import load_state, lock_held, public_status
+
+MAX_HISTORY_BYTES = 4 * 1024 * 1024
 
 
 def _cfg():
@@ -105,7 +109,7 @@ def cmd_recover(_args: argparse.Namespace) -> int:
 
 
 def cmd_ack_news(args: argparse.Namespace) -> int:
-    code, _state = flow.acknowledge_news(assume_yes=args.yes)
+    code, _state = flow.acknowledge_news(assume_yes=args.yes, ids=args.ids)
     return code
 
 
@@ -171,10 +175,27 @@ def cmd_history(_args: argparse.Namespace) -> int:
     from osu.paths import history_file
 
     path = history_file()
-    if not path.is_file():
+    if path.is_symlink():
+        print(f"Refusing to read history through a symlink: {path}", file=sys.stderr)
+        return 1
+    try:
+        # O_NOFOLLOW closes the gap between the symlink check and the open.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
         print("No history yet.")
         return 0
-    print(path.read_text(encoding="utf-8"), end="")
+    except OSError as exc:
+        print(f"Could not read history: {exc.strerror or exc}", file=sys.stderr)
+        return 1
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            print(f"Refusing to read history that is not a regular file: {path}", file=sys.stderr)
+            return 1
+        data = handle.read(MAX_HISTORY_BYTES + 1)
+    text = data[:MAX_HISTORY_BYTES].decode("utf-8", "replace")
+    print("\n".join(safe_text(line) for line in text.splitlines()))
+    if len(data) > MAX_HISTORY_BYTES:
+        print(f"... history is longer than {MAX_HISTORY_BYTES // (1024 * 1024)} MiB; the rest is not shown.")
     return 0
 
 
@@ -315,6 +336,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     ack_news = sub.add_parser("ack-news", help="acknowledge Arch news that needs manual intervention")
     ack_news.add_argument("--yes", action="store_true", help="skip the typed confirmation")
+    ack_news.add_argument(
+        "--id",
+        dest="ids",
+        action="append",
+        metavar="POST_ID",
+        help="acknowledge only this post (repeatable); other blocking posts keep blocking",
+    )
     ack_news.set_defaults(func=cmd_ack_news)
 
     cancel = sub.add_parser("cancel", help="cancel before installation starts")
