@@ -311,6 +311,142 @@ process.stdout.write(JSON.stringify(out));
     return json.loads(result.stdout)
 
 
+V11_FUNCTIONS = (
+    "look",
+    "toneColor",
+    "toneTextColor",
+    "iconState",
+    "statusTitle",
+    "canApprove",
+    "isInitialLoading",
+    "isLoadingActivity",
+    "formatShortDate",
+    "safeExternalLink",
+    "archNewsItems",
+    "blockingNewsItems",
+    "acknowledgedNewsItems",
+    "hasBlockingNews",
+    "hasOfflineNews",
+    "hasAcknowledgedNews",
+    "acknowledgedNewsSummary",
+    "archNewsWarningText",
+    "preflightItems",
+    "preflightFailingItems",
+    "preflightPassingItems",
+    "hasPreflight",
+    "preflightHasBlocking",
+    "preflightAllOk",
+    "preflightLabel",
+    "snapshotBadgeInfo",
+    "systemItems",
+    "pluginItems",
+    "themeItems",
+    "hasThemeUpdates",
+    "cardRows",
+    "pendingItemsList",
+    "rebootRequired",
+    "riskTierRank",
+    "pendingPackageRows",
+    "pendingTotalCount",
+    "riskBadgeLabel",
+    "extraCategorySummary",
+    "healthResults",
+    "failedHealthResults",
+    "passedHealthResults",
+    "failedUnitsList",
+    "pacnewFilesList",
+    "hasHealthReport",
+    "hasFailedHealth",
+    "healthPassed",
+    "healthCheckLabel",
+    "recoveryInfo",
+    "hasRecovery",
+    "recoverySteps",
+    "pacmanLockStatusText",
+    "pacmanLockStatusGlyph",
+    "pacmanLockStatusTone",
+    "hasErrorState",
+    "errorStateTitle",
+    "isCheckNeededEmpty",
+    "isNotCheckedEmpty",
+    "isUpToDateEmpty",
+    "approveBlockedReason",
+    "showHealthHeadline",
+    "healthIsLatest",
+    "healthFailureIsCurrent",
+    "staleDuringCheck",
+    "openExternal",
+    "safeNewsId",
+    "blockingNewsIds",
+    "blockingNewsKey",
+    "ackNewsCommand",
+    "canAckNews",
+    "ackNewsBlockedReason",
+    "noteBlockingNewsChange",
+    "preflightExplicitBlocking",
+    "preflightRowBlocking",
+    "preflightBlockingCount",
+    "preflightWarningCount",
+    "preflightHeaderBadges",
+    "preflightPassingChips",
+    "riskBadgeGlyph",
+    "riskBadgeTone",
+    "extraFailedUnits",
+    "pacnewPreview",
+    "pacnewSummary",
+    "pacnewMoreText",
+    "showErrorCard",
+    "heroDetailText",
+    "heroState",
+    "heroGlyph",
+    "statusColor",
+    "iconColor",
+    "foregroundColor",
+)
+
+
+def run_v11_scenario(steps: str) -> dict:
+    """Run the widget's real v1.1 state functions under node with a stub root."""
+    source = WIDGET.read_text(encoding="utf-8")
+    functions = "\n".join(qml_function(source, name) for name in V11_FUNCTIONS)
+    binds = "\n".join("root.%s = %s;" % (name, name) for name in V11_FUNCTIONS)
+    script = """
+const Commons = {
+  Color: {
+    accent: "#7aa2f7",
+    warning: "#e0af68",
+    urgent: "#f7768e",
+    foreground: "#c0caf5",
+  },
+};
+const Qt = {
+  formatDate: function(d) {
+    const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    return months[d.getUTCMonth()] + " " + d.getUTCDate() + ", " + d.getUTCFullYear();
+  },
+};
+function setting(_key, fallback) { return fallback; }
+const root = {
+  statusData: null,
+  checkRunning: false,
+  colorblindBlue: "#56B4E9",
+  colorblindOrange: "#E69F00",
+  colorblindVermillion: "#D55E00",
+  colorblindTeal: "#009E73",
+  colorblindGray: "#949BA4",
+  primaryTextColor: function() { return "#ffffff"; },
+  secondaryTextColor: function() { return "#a9b1d6"; },
+};
+%s
+%s
+const out = {};
+%s
+process.stdout.write(JSON.stringify(out));
+""" % (functions, binds, steps)
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
+
+
 class QmlApiTests(unittest.TestCase):
     def test_bar_widget_uses_only_widget_button_properties(self) -> None:
         source = WIDGET.read_text(encoding="utf-8")
@@ -352,7 +488,7 @@ class QmlApiTests(unittest.TestCase):
         self.assertIn("saveProcess.exec", source)
         self.assertIn("Qt.callLater", source)
         self.assertIn("takePopupFocus", source)
-        self.assertIn('label: "Check"', source)
+        self.assertIn('label: root.staleDuringCheck() ? "Checking…" : "Check"', source)
         self.assertIn('label: "Update / Approve"', source)
         self.assertIn('label: "Settings"', source)
         self.assertIn('label: "Help"', source)
@@ -441,7 +577,7 @@ class QmlApiTests(unittest.TestCase):
         self.assertIsNotNone(hero_match)
         assert hero_match is not None
         self.assertIn("visible: !root.settingsOpen && !root.helpOpen", hero_match.group(0))
-        self.assertIn("visible: root.confirming && !root.settingsOpen && !root.helpOpen", source)
+        self.assertIn("visible: root.confirming && root.canApprove() && !root.settingsOpen && !root.helpOpen", source)
 
         # Action note renders after settingsBlock and helpBlock and is scoped to its view.
         self.assertIn("function showActionNote()", source)
@@ -854,99 +990,7 @@ WidgetButton {
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_v11_ui_state_logic_matches_backend_payload(self) -> None:
-        source = WIDGET.read_text(encoding="utf-8")
-        v11_functions = (
-            "look",
-            "toneColor",
-            "toneTextColor",
-            "iconState",
-            "statusTitle",
-            "canApprove",
-            "isInitialLoading",
-            "isLoadingActivity",
-            "formatShortDate",
-            "safeExternalLink",
-            "archNewsItems",
-            "blockingNewsItems",
-            "acknowledgedNewsItems",
-            "hasBlockingNews",
-            "hasOfflineNews",
-            "hasAcknowledgedNews",
-            "acknowledgedNewsSummary",
-            "archNewsWarningText",
-            "preflightItems",
-            "preflightFailingItems",
-            "preflightPassingItems",
-            "hasPreflight",
-            "preflightHasBlocking",
-            "preflightAllOk",
-            "preflightLabel",
-            "snapshotBadgeInfo",
-            "systemItems",
-            "pluginItems",
-            "themeItems",
-            "hasThemeUpdates",
-            "cardRows",
-            "pendingItemsList",
-            "rebootRequired",
-            "riskTierRank",
-            "pendingPackageRows",
-            "pendingTotalCount",
-            "riskBadgeLabel",
-            "extraCategorySummary",
-            "healthResults",
-            "failedHealthResults",
-            "passedHealthResults",
-            "failedUnitsList",
-            "pacnewFilesList",
-            "hasHealthReport",
-            "hasFailedHealth",
-            "healthPassed",
-            "healthCheckLabel",
-            "recoveryInfo",
-            "hasRecovery",
-            "recoverySteps",
-            "pacmanLockStatusText",
-            "pacmanLockStatusGlyph",
-            "pacmanLockStatusTone",
-            "hasErrorState",
-            "errorStateTitle",
-            "isCheckNeededEmpty",
-            "isNotCheckedEmpty",
-            "isUpToDateEmpty",
-        )
-        functions = "\n".join(qml_function(source, name) for name in v11_functions)
-        binds = "\n".join("root.%s = %s;" % (name, name) for name in v11_functions)
-        script = """
-const Commons = {
-  Color: {
-    accent: "#7aa2f7",
-    warning: "#e0af68",
-    urgent: "#f7768e",
-    foreground: "#c0caf5",
-  },
-};
-const Qt = {
-  formatDate: function(d) {
-    const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-    return months[d.getUTCMonth()] + " " + d.getUTCDate() + ", " + d.getUTCFullYear();
-  },
-};
-function setting(_key, fallback) { return fallback; }
-const root = {
-  statusData: null,
-  checkRunning: false,
-  colorblindBlue: "#56B4E9",
-  colorblindOrange: "#E69F00",
-  colorblindVermillion: "#D55E00",
-  colorblindTeal: "#009E73",
-  colorblindGray: "#949BA4",
-  primaryTextColor: function() { return "#ffffff"; },
-  secondaryTextColor: function() { return "#a9b1d6"; },
-};
-%s
-%s
-const out = {};
+        out = run_v11_scenario(r"""
 
 // 1. Fresh/initial loading state & default-off accessibility
 out.defaultLook = root.look();
@@ -1003,7 +1047,7 @@ root.statusData = {
   ],
   preflight_ok: false,
   preflight: [
-    { name: "power", ok: false, blocking: true, detail: "on battery at 18%%; plug in or charge to 30%%" },
+    { name: "power", ok: false, blocking: true, detail: "on battery at 18%; plug in or charge to 30%" },
     { name: "disk", ok: true, blocking: false, detail: "45.0 GB free (needs 10 GB)" },
     { name: "pacman_lock", ok: true, blocking: false, detail: "pacman is not locked" },
     { name: "keyring", ok: true, blocking: false, detail: "the keyring is current for this update" },
@@ -1144,10 +1188,7 @@ out.checkFailed = {
   canApprove: root.canApprove(),
 };
 
-process.stdout.write(JSON.stringify(out));
-""" % (functions, binds)
-        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
-        out = json.loads(result.stdout)
+""")
 
         self.assertEqual(
             out["defaultLook"],
@@ -1185,7 +1226,7 @@ process.stdout.write(JSON.stringify(out));
         self.assertFalse(rb["preflightAllOk"])
         self.assertEqual(rb["preflightFailing"], ["Power"])
         self.assertEqual(rb["preflightPassingCount"], 3)
-        self.assertEqual(rb["snapshotBadge"]["label"], "Snapshot: ready")
+        self.assertEqual(rb["snapshotBadge"]["label"], "Snapshot ready")
         self.assertTrue(rb["reboot"])
         self.assertEqual(rb["rowNames"], ["linux", "mesa", "ripgrep"])
         self.assertEqual(rb["firstRowVersion"], "6.12.1-1 → 6.12.2-1")
@@ -1214,7 +1255,7 @@ process.stdout.write(JSON.stringify(out));
         self.assertTrue(out["healthFail"]["failed"])
         self.assertEqual(out["healthFail"]["failedNames"], ["failed_units", "local-app", "local-db"])
         self.assertEqual(out["healthFail"]["units"], ["pipewire.service"])
-        self.assertEqual(out["healthFail"]["title"], "Needs attention")
+        self.assertEqual(out["healthFail"]["title"], "Post-update health failed")
 
         self.assertTrue(out["recoveryStale"]["hasRecovery"])
         self.assertFalse(out["recoveryStale"]["canApprove"])
@@ -1234,6 +1275,364 @@ process.stdout.write(JSON.stringify(out));
         self.assertTrue(out["checkFailed"]["errorState"])
         self.assertEqual(out["checkFailed"]["errorTitle"], "Update check failed")
         self.assertFalse(out["checkFailed"]["canApprove"])
+
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_ack_news_is_scoped_to_the_posts_shown(self) -> None:
+        out = run_v11_scenario(r"""
+root.confirmingAckNews = false;
+root.ackNewsRunning = false;
+root.lastBlockingNewsKey = "";
+function post(id, extra) {
+  return Object.assign({ id: id, title: "t " + id, link: "https://archlinux.org/news/" + id + "/", blocking: true, acknowledged: false }, extra || {});
+}
+root.statusData = { phase: "ready", arch_news_blocking: true, arch_news_items: [post("https://archlinux.org/news/a/"), post("b"), post("old", { blocking: false, acknowledged: true })] };
+root.noteBlockingNewsChange();
+out.ids = root.blockingNewsIds();
+out.command = root.ackNewsCommand(root.blockingNewsIds());
+out.canAck = root.canAckNews();
+
+// The user starts confirming, then a reload brings a new blocking post.
+root.confirmingAckNews = true;
+root.noteBlockingNewsChange();
+out.keptOnSameReload = root.confirmingAckNews;
+root.statusData = Object.assign({}, root.statusData, { arch_news_items: root.statusData.arch_news_items.concat([post("c")]) });
+root.noteBlockingNewsChange();
+out.resetOnNewPost = root.confirmingAckNews;
+out.idsAfter = root.blockingNewsIds();
+
+// An id that could read as an option, or carries control characters, is
+// never passed: the whole acknowledge is refused instead.
+root.statusData = { phase: "ready", arch_news_blocking: true, arch_news_items: [post("ok"), post("--yes")] };
+out.optionIds = root.blockingNewsIds();
+out.optionCanAck = root.canAckNews();
+out.optionReason = root.ackNewsBlockedReason();
+root.statusData = { phase: "ready", arch_news_blocking: true, arch_news_items: [post("a\nb")] };
+out.controlIds = root.blockingNewsIds();
+root.statusData = { phase: "ready", arch_news_blocking: true, arch_news_items: [post(undefined)] };
+out.missingIds = root.blockingNewsIds();
+
+// Blocking flag with no post details: no fake count, no acknowledge.
+root.statusData = { phase: "ready", arch_news_blocking: true, arch_news_items: [] };
+out.emptyHasBlocking = root.hasBlockingNews();
+out.emptyCanAck = root.canAckNews();
+out.emptyReason = root.ackNewsBlockedReason();
+out.emptyCanApprove = root.canApprove();
+out.emptyTitle = root.statusTitle();
+""")
+        self.assertEqual(out["ids"], ["https://archlinux.org/news/a/", "b"])
+        self.assertEqual(
+            out["command"],
+            ["omarchy-safe-update", "ack-news", "--yes", "--id", "https://archlinux.org/news/a/", "--id", "b"],
+        )
+        self.assertTrue(out["canAck"])
+        self.assertTrue(out["keptOnSameReload"])
+        self.assertFalse(out["resetOnNewPost"])
+        self.assertEqual(out["idsAfter"], ["https://archlinux.org/news/a/", "b", "c"])
+        self.assertEqual(out["optionIds"], [])
+        self.assertFalse(out["optionCanAck"])
+        self.assertIn("omarchy-safe-update ack-news", out["optionReason"])
+        self.assertEqual(out["controlIds"], [])
+        self.assertEqual(out["missingIds"], [])
+        self.assertTrue(out["emptyHasBlocking"])
+        self.assertFalse(out["emptyCanAck"])
+        self.assertIn("did not load", out["emptyReason"])
+        self.assertFalse(out["emptyCanApprove"])
+        self.assertEqual(out["emptyTitle"], "Action needed")
+
+        source = WIDGET.read_text(encoding="utf-8")
+        # The process command is built from the shown ids at confirm time, and
+        # the old unscoped command is gone.
+        self.assertNotIn('command: ["omarchy-safe-update", "ack-news", "--yes"]', source)
+        start_ack = qml_function(source, "startAckNews")
+        self.assertIn("ackNewsProcess.command = root.ackNewsCommand(ids)", start_ack)
+        self.assertIn("root.noteBlockingNewsChange()", source)
+        self.assertIn("newsFallbackRow", source)
+        self.assertNotIn("Math.max(1, root.blockingNewsItems().length)", source)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_external_links_only_open_archlinux_org(self) -> None:
+        out = run_v11_scenario(r"""
+const opened = [];
+Qt.openUrlExternally = function(url) { opened.push(url); };
+const cases = [
+  "https://archlinux.org/news/grub/",
+  "https://www.archlinux.org/news/",
+  "https://archlinux.org/",
+  "http://archlinux.org/news/",
+  "https://archlinux.org.evil.example/news/",
+  "https://evil.example/https://archlinux.org/",
+  "https://archlinux.org@evil.example/",
+  "https://archlinux.org",
+  "https://archlinux.org/news/ grub",
+  "https://archlinux.org/news/\u0007",
+  " https://archlinux.org/news/",
+  "javascript:alert(1)",
+  "file:///etc/passwd",
+  "https://archlinux.org/" + "a".repeat(300),
+  "",
+];
+out.allowed = cases.filter(function(c) { return root.safeExternalLink(c) !== ""; });
+cases.forEach(function(c) { root.openExternal(c); });
+out.opened = opened;
+""")
+        expected = ["https://archlinux.org/news/grub/", "https://www.archlinux.org/news/", "https://archlinux.org/"]
+        self.assertEqual(out["allowed"], expected)
+        self.assertEqual(out["opened"], expected)
+        source = WIDGET.read_text(encoding="utf-8")
+        # Every external open in the status view goes through the allowlist.
+        self.assertEqual(source.count("Qt.openUrlExternally("), 2)
+        self.assertIn('Qt.openUrlExternally("https://github.com/il00k/omarchy-safe-update")', source)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_approve_is_off_with_a_reason_on_every_blocked_state(self) -> None:
+        out = run_v11_scenario(r"""
+const ready = function(extra) {
+  return Object.assign({ phase: "ready", checked: true, label: "Updates ready", package_count: 1, packages: ["a 1 -> 2"] }, extra || {});
+};
+const cases = {
+  ready: ready(),
+  loading: null,
+  recovery: ready({ recovery: { detected: true } }),
+  news: ready({ arch_news_blocking: true, arch_news_items: [{ id: "n", blocking: true }] }),
+  preflight: ready({ preflight_ok: false, preflight: [{ name: "power", ok: false, blocking: true, detail: "battery" }] }),
+  preflightFlagOnly: ready({ preflight_ok: false, preflight: [{ name: "disk", ok: false, blocking: false, detail: "low" }] }),
+  preflightWarning: ready({ preflight_ok: true, preflight: [{ name: "power", ok: false, blocking: false, detail: "unknown" }] }),
+  health: ready({ phase: "failed", label: "Needs attention", health_results: [{ name: "audio", ok: false, detail: "no sink" }] }),
+  healthStaleAfterCheck: ready({ last_update_at: "2026-12-01T10:00:00Z", last_check: "2026-12-02T10:00:00Z", health_results: [{ name: "audio", ok: false, detail: "no sink" }] }),
+  checkFailed: ready({ phase: "failed", label: "Check failed" }),
+  unavailable: ready({ phase: "failed", label: "Status unavailable" }),
+  idle: { phase: "idle", checked: true, label: "No updates" },
+};
+out.cases = {};
+Object.keys(cases).forEach(function(name) {
+  root.statusData = cases[name];
+  out.cases[name] = { can: root.canApprove(), reason: root.approveBlockedReason(), title: root.statusTitle() };
+});
+root.statusData = cases.ready;
+root.checkRunning = true;
+out.checking = { can: root.canApprove(), reason: root.approveBlockedReason(), stale: root.staleDuringCheck() };
+root.checkRunning = false;
+""")
+        cases = out["cases"]
+        self.assertTrue(cases["ready"]["can"])
+        self.assertEqual(cases["ready"]["reason"], "")
+        self.assertTrue(cases["preflightWarning"]["can"])
+        self.assertTrue(cases["healthStaleAfterCheck"]["can"])
+        for name in ("loading", "recovery", "news", "preflight", "preflightFlagOnly", "health", "checkFailed", "unavailable", "idle"):
+            self.assertFalse(cases[name]["can"], name)
+            self.assertNotEqual(cases[name]["reason"], "", name)
+        self.assertIn("pre-flight", cases["preflight"]["reason"])
+        self.assertIn("pre-flight", cases["preflightFlagOnly"]["reason"])
+        self.assertIn("Health checks failed", cases["health"]["reason"])
+        self.assertIn("Arch news", cases["news"]["reason"])
+        self.assertFalse(out["checking"]["can"])
+        self.assertTrue(out["checking"]["stale"])
+
+        source = WIDGET.read_text(encoding="utf-8")
+        self.assertIn("id: approveReasonText", source)
+        self.assertIn("text: root.approveBlockedReason()", source)
+        self.assertIn("actionEnabled: !root.staleDuringCheck()", source)
+        self.assertIn("opacity: root.staleDuringCheck() ? 0.55 : 1", source)
+        confirm = click_handler(source, 'label: "Confirm"')
+        self.assertIn("if (!root.canApprove())", confirm)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_headline_puts_blockers_and_health_before_routine_states(self) -> None:
+        out = run_v11_scenario(r"""
+const plugins = { plugins: ["foo 1 -> 2"] };
+const titles = {};
+function title(name, data, running) {
+  root.statusData = data;
+  root.checkRunning = Boolean(running);
+  titles[name] = { title: root.statusTitle(), glyph: root.heroGlyph(), state: root.heroState() };
+  root.checkRunning = false;
+}
+title("recoveryOverNews", { phase: "failed", label: "Interrupted", recovery: { detected: true }, arch_news_blocking: true, categories: plugins });
+title("newsOverPlugins", { phase: "idle", checked: true, label: "Notices", arch_news_blocking: true, categories: plugins });
+title("preflightOverRetry", { phase: "waiting", retry_needed: true, label: "Waiting", preflight_ok: false, preflight: [{ name: "power", ok: false, blocking: true }] });
+title("healthFailOverPlugins", { phase: "failed", label: "Needs attention", health_results: [{ name: "audio", ok: false }], categories: plugins });
+title("healthPass", { phase: "idle", checked: true, label: "Notices", last_update_at: "2026-12-02T10:00:00Z", last_check: "2026-12-01T10:00:00Z", health_results: [{ name: "audio", ok: true }], categories: plugins });
+title("healthPassOld", { phase: "idle", checked: true, label: "No updates", last_update_at: "2026-12-01T10:00:00Z", last_check: "2026-12-02T10:00:00Z", health_results: [{ name: "audio", ok: true }] });
+title("checkFailedOverChecking", { phase: "failed", label: "Check failed" }, true);
+title("checking", { phase: "idle", checked: true, label: "No updates" }, true);
+title("updates", { phase: "ready", checked: true, label: "Updates ready", package_count: 2 });
+title("pluginsOnly", { phase: "idle", checked: true, label: "Notices", categories: plugins });
+title("upToDate", { phase: "idle", checked: true, label: "No updates" });
+out.titles = titles;
+""")
+        t = out["titles"]
+        self.assertEqual(t["recoveryOverNews"]["title"], "Recovery needed")
+        self.assertEqual(t["newsOverPlugins"]["title"], "Action needed")
+        self.assertEqual(t["newsOverPlugins"]["glyph"], "■")
+        self.assertEqual(t["preflightOverRetry"]["title"], "Action needed")
+        self.assertEqual(t["healthFailOverPlugins"]["title"], "Post-update health failed")
+        self.assertEqual(t["healthPass"]["title"], "Health passed")
+        self.assertEqual(t["healthPass"]["glyph"], "✓")
+        self.assertEqual(t["healthPassOld"]["title"], "Up to date")
+        self.assertEqual(t["checkFailedOverChecking"]["title"], "Check failed")
+        self.assertEqual(t["checking"]["title"], "Checking…")
+        self.assertEqual(t["updates"]["title"], "Updates available")
+        self.assertEqual(t["pluginsOnly"]["title"], "Plugin updates available")
+        self.assertEqual(t["upToDate"]["title"], "Up to date")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_preflight_header_counts_match_the_rows(self) -> None:
+        out = run_v11_scenario(r"""
+function run(items, ok, snapshot) {
+  root.statusData = { phase: "ready", preflight: items, preflight_ok: ok, snapshot_strategy: snapshot || "" };
+  return {
+    badges: root.preflightHeaderBadges(),
+    rows: root.preflightFailingItems().map(function(i) { return root.preflightRowBlocking(i); }),
+    blocking: root.preflightHasBlocking(),
+    chips: root.preflightPassingChips().map(function(i) { return i.name; }),
+  };
+}
+out.mixed = run([
+  { name: "power", ok: false, blocking: true },
+  { name: "disk", ok: false, blocking: false },
+  { name: "pacman_lock", ok: false, blocking: false },
+  { name: "keyring", ok: true, blocking: false },
+], false);
+out.warningsOnly = run([
+  { name: "power", ok: false, blocking: false },
+  { name: "disk", ok: false, blocking: false },
+], true);
+out.flagOnly = run([
+  { name: "power", ok: false, blocking: false },
+  { name: "disk", ok: true, blocking: false },
+], false);
+out.flagNoRows = run([{ name: "disk", ok: true, blocking: false }], false);
+out.pass = run([
+  { name: "power", ok: true, blocking: false },
+  { name: "snapshot", ok: true, blocking: false },
+], true, "osu-managed");
+""")
+        self.assertEqual(
+            out["mixed"]["badges"],
+            [
+                {"glyph": "■", "label": "1 blocked", "tone": "danger"},
+                {"glyph": "◆", "label": "2 warnings", "tone": "warning"},
+            ],
+        )
+        self.assertEqual(out["mixed"]["rows"], [True, False, False])
+        self.assertEqual(out["warningsOnly"]["badges"], [{"glyph": "◆", "label": "2 warnings", "tone": "warning"}])
+        self.assertEqual(out["warningsOnly"]["rows"], [False, False])
+        self.assertFalse(out["warningsOnly"]["blocking"])
+        # preflight_ok false with no flagged row: the failing row is blocking
+        # in the header and in the row alike.
+        self.assertEqual(out["flagOnly"]["badges"], [{"glyph": "■", "label": "1 blocked", "tone": "danger"}])
+        self.assertEqual(out["flagOnly"]["rows"], [True])
+        self.assertEqual(out["flagNoRows"]["badges"], [{"glyph": "■", "label": "Blocked", "tone": "danger"}])
+        self.assertEqual(out["pass"]["badges"], [{"glyph": "✓", "label": "All passed", "tone": "ok"}])
+        self.assertEqual(out["pass"]["chips"], ["power"])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_health_and_pending_cards_polish(self) -> None:
+        out = run_v11_scenario(r"""
+root.statusData = {
+  phase: "failed", label: "Needs attention",
+  health_results: [
+    { name: "failed_units", ok: false, detail: "1 unit(s) failed: bluetooth.service", units: ["bluetooth.service"] },
+    { name: "audio", ok: false, detail: "no sink" },
+  ],
+  failed_units: ["bluetooth.service", "cups.service"],
+  pacnew_files: ["/etc/a.pacnew", "/etc/b.pacnew", "/etc/c.pacsave", "/etc/d.pacnew"],
+};
+out.extraUnits = root.extraFailedUnits();
+out.pacnewPreview = root.pacnewPreview();
+out.pacnewSummary = root.pacnewSummary();
+out.pacnewMore = root.pacnewMoreText();
+root.statusData.pacnew_files = ["/etc/a.pacnew"];
+out.pacnewOne = root.pacnewSummary();
+out.pacnewOneMore = root.pacnewMoreText();
+
+root.statusData = {
+  phase: "ready", package_count: 3,
+  pending_items: [
+    { name: "ripgrep", old_version: "1", new_version: "2", risk_level: "low", risk_reason: "" },
+    { name: "systemd", old_version: "1", new_version: "2", risk_level: "high", risk_reason: "init system", reboot_needed: true },
+    { name: "mesa", old_version: "1", new_version: "2", risk_level: "medium", risk_reason: "graphics driver" },
+  ],
+};
+out.chips = root.pendingPackageRows().map(function(r) {
+  return [root.riskBadgeGlyph(r), root.riskBadgeLabel(r), root.riskBadgeTone(r)];
+});
+
+root.statusData = { phase: "failed", label: "Check failed", detail: "checkupdates failed with a very long message" };
+out.errorHero = root.heroDetailText();
+out.errorCard = root.showErrorCard();
+root.statusData = { phase: "ready", label: "Updates ready", detail: "2 updates are ready." };
+out.readyHero = root.heroDetailText();
+""")
+        self.assertEqual(out["extraUnits"], ["cups.service"])
+        self.assertEqual(out["pacnewPreview"], ["/etc/a.pacnew", "/etc/b.pacnew", "/etc/c.pacsave"])
+        self.assertEqual(out["pacnewSummary"], "4 .pacnew or .pacsave files in /etc to review")
+        self.assertEqual(out["pacnewMore"], "… and 1 more")
+        self.assertEqual(out["pacnewOne"], "1 .pacnew or .pacsave file in /etc to review")
+        self.assertEqual(out["pacnewOneMore"], "")
+        self.assertEqual(
+            out["chips"],
+            [
+                ["▲", "High · init system", "danger"],
+                ["◆", "Medium · graphics driver", "warning"],
+                ["●", "Low", "neutral"],
+            ],
+        )
+        self.assertTrue(out["errorCard"])
+        self.assertNotIn("checkupdates failed", out["errorHero"])
+        self.assertEqual(out["readyHero"], "2 updates are ready.")
+
+        source = WIDGET.read_text(encoding="utf-8")
+        # Rollback guidance is numbered steps, each command on its own
+        # non-wrapping monospace line.
+        box = source[source.index("id: healthRollbackBox") : source.index("id: healthRollbackBox") + 2500]
+        for command in ("omarchy-safe-update rollback", "omarchy-safe-update recover", "omarchy-safe-update restore-config"):
+            self.assertIn('command: "%s"' % command, box)
+        step = source[source.index("component CommandStep") : source.index("component UpdateCard")]
+        self.assertIn('font.family: "monospace"', step)
+        self.assertIn("wrapMode: Text.NoWrap", step)
+        self.assertIn("pacdiff", source)
+        self.assertIn("elide: Text.ElideMiddle", source)
+
+    def test_every_glyph_is_one_the_font_has(self) -> None:
+        source = WIDGET.read_text(encoding="utf-8")
+        for broken in ("↻", "↺", "↗", "⟳", "⟲"):
+            self.assertNotIn(broken, source)
+        # Every non-ASCII character in the widget is a shape, mark or
+        # punctuation known to render in the Omarchy fonts.
+        allowed = set("●▲◆■✓→…·—")
+        unknown = sorted({ch for ch in source if ord(ch) > 127 and ch not in allowed})
+        self.assertEqual(unknown, [])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_accessibility_on_keeps_shapes_labels_and_okabe_ito_colors(self) -> None:
+        out = run_v11_scenario(r"""
+const cb = { color_palette: "colorblind-safe", high_contrast: true, distinct_shapes: true, large_text: true, reduced_motion: true };
+root.statusData = { phase: "idle", checked: true, label: "No updates", accessibility: cb, preflight: [{ name: "power", ok: true, blocking: false }], preflight_ok: true };
+out.on = {
+  ok: root.toneColor("ok"), pass: root.toneColor("pass"),
+  badges: root.preflightHeaderBadges(),
+  heroGlyph: root.heroGlyph(),
+};
+root.statusData = { phase: "idle", checked: true, label: "No updates", preflight: [{ name: "power", ok: true, blocking: false }], preflight_ok: true };
+out.off = { look: root.look(), badges: root.preflightHeaderBadges(), heroGlyph: root.heroGlyph() };
+""")
+        self.assertEqual(out["on"]["ok"], "#009E73")
+        self.assertEqual(out["on"]["pass"], "#009E73")
+        # The same shape and words show with accessibility on and off.
+        self.assertEqual(out["on"]["badges"], out["off"]["badges"])
+        self.assertEqual(out["on"]["heroGlyph"], out["off"]["heroGlyph"])
+        self.assertEqual(
+            out["off"]["look"],
+            {"color_palette": "theme", "high_contrast": False, "distinct_shapes": False, "large_text": False, "reduced_motion": False},
+        )
+        source = WIDGET.read_text(encoding="utf-8")
+        self.assertIn("id: logoTile", source)
+        self.assertNotIn("border.color: root.look().high_contrast ? root.surfaceBorder() : Qt.rgba(root.statusColor()", source)
+        self.assertIn("Math.max(196, Math.ceil(approveLabelMeasure.advanceWidth) + 44)", source)
+        self.assertIn("function cardPadY()", source)
+        self.assertGreaterEqual(source.count("flushLeft: true"), 3)
 
 
 if __name__ == "__main__":

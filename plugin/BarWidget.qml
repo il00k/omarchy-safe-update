@@ -121,21 +121,30 @@ BarWidget {
     })
   }
 
+  // Headline priority: recovery, then anything that blocks approval, then the
+  // result of the last update's health checks, then check errors, and only
+  // then routine states. A plugin notice or a retry never hides a blocker.
   function statusTitle() {
-    if (root.checkRunning || (root.statusData && root.statusData.phase === "checking"))
-      return "Checking…"
     if (root.isInitialLoading())
       return "Loading status…"
     if (root.hasRecovery())
       return "Recovery needed"
+    if (root.hasBlockingNews() || root.preflightHasBlocking())
+      return "Action needed"
     var data = root.statusData || {}
+    if (root.showHealthHeadline())
+      return root.hasFailedHealth() ? "Post-update health failed" : "Health passed"
+    var state = root.iconState()
+    if (state === "error" && (data.label === "Check failed" || data.label === "Status unavailable"))
+      return data.label
+    if (root.checkRunning || data.phase === "checking")
+      return "Checking…"
     if (data.phase === "preparing")
       return "Preparing update…"
     if (data.phase === "installing")
       return "Installing updates…"
     if (data.phase === "health")
       return "Checking health…"
-    var state = root.iconState()
     if (state === "error") {
       if (data.label === "Status unavailable")
         return "Status unavailable"
@@ -365,6 +374,16 @@ BarWidget {
     return root.toneColor(kind)
   }
 
+  // Larger text trims card padding a little so the first blockers stay
+  // above the fold.
+  function cardPadY() {
+    return root.look().large_text ? 8 : 11
+  }
+
+  function cardGap() {
+    return root.look().large_text ? 6 : 8
+  }
+
   function surfaceFill() {
     var fg = Commons.Color.foreground
     return Qt.rgba(fg.r, fg.g, fg.b, root.look().high_contrast ? 0.09 : 0.045)
@@ -399,10 +418,34 @@ BarWidget {
     return "Checks on schedule and notifies you without downloading or installing."
   }
 
+  // The hero follows the headline: anything that blocks approval reads as
+  // an error there, even while the bar icon still shows waiting updates.
+  function heroState() {
+    if (root.hasRecovery() || root.hasBlockingNews() || root.preflightHasBlocking() || root.healthFailureIsCurrent())
+      return "error"
+    if (root.showHealthHeadline())
+      return "pass"
+    return root.iconState()
+  }
+
+  function heroGlyph() {
+    var state = root.heroState()
+    if (state === "error") return "■"
+    if (state === "retry") return "◆"
+    if (state === "updates") return "▲"
+    if (state === "pass") return "✓"
+    return "●"
+  }
+
   function statusColor() {
-    if (root.look().color_palette === "colorblind-safe")
-      return root.iconColor()
-    var state = root.iconState()
+    var state = root.heroState()
+    if (root.look().color_palette === "colorblind-safe") {
+      if (state === "error") return root.colorblindVermillion
+      if (state === "retry") return root.colorblindOrange
+      if (state === "updates") return root.colorblindBlue
+      if (state === "pass") return root.colorblindTeal
+      return root.colorblindGray
+    }
     if (state === "error")
       return Commons.Color.urgent
     if (state === "retry")
@@ -925,16 +968,82 @@ BarWidget {
   }
 
   function canApprove() {
+    return root.approveBlockedReason() === ""
+  }
+
+  // Why Update / Approve is off, in one short line. Empty means it is on.
+  // Every safety gate is checked before the phase, so a blocked state never
+  // reads as merely "nothing to approve".
+  function approveBlockedReason() {
+    var data = root.statusData
+    if (!data)
+      return "Loading status…"
+    if (root.hasRecovery())
+      return "Recover the interrupted update first."
+    if (data.label === "Status unavailable")
+      return "Status is unavailable. Choose Check to retry."
+    if (data.label === "Check failed")
+      return "The last check failed. Run Check again."
+    if (root.hasBlockingNews())
+      return "Read and acknowledge the Arch news first."
+    if (root.preflightHasBlocking())
+      return "Fix the blocked pre-flight checks first."
+    if (root.healthFailureIsCurrent())
+      return "Health checks failed. Review them, then check again."
+    if (root.checkRunning || data.phase === "checking")
+      return "Wait for the check to finish."
+    var phase = data.phase ? String(data.phase) : ""
+    if (phase === "ready" || phase === "waiting" || phase === "failed")
+      return ""
+    if (phase === "preparing" || phase === "installing" || phase === "health")
+      return "An update is already running."
+    return "No updates are ready to approve."
+  }
+
+  // Health results stay in status after an update, so they lead the
+  // headline only for the update that just ran: a failed install, or a
+  // finished one with nothing new waiting.
+  function showHealthHeadline() {
+    if (!root.hasHealthReport())
+      return false
     var data = root.statusData || {}
-    var phase = data.phase ? data.phase : ""
-    if (root.hasRecovery() || root.hasBlockingNews())
+    var phase = data.phase || ""
+    if (root.healthFailureIsCurrent())
+      return true
+    if (phase !== "idle" && phase !== "done")
       return false
-    if (data.label === "Status unavailable" || data.label === "Check failed")
+    if (root.pendingTotalCount() > 0 || !root.healthIsLatest())
       return false
-    return phase === "ready" || phase === "waiting" || phase === "failed"
+    return true
+  }
+
+  // True when no check has run since the last update, so the health results
+  // describe the system as it is now.
+  function healthIsLatest() {
+    var data = root.statusData || {}
+    var updated = new Date(String(data.last_update_at || "")).getTime()
+    if (isNaN(updated))
+      return false
+    var checked = new Date(String(data.last_check || "")).getTime()
+    return isNaN(checked) || updated >= checked
+  }
+
+  // A health failure blocks approval until a new check has run: while the
+  // update that failed is still the latest thing that happened.
+  function healthFailureIsCurrent() {
+    if (!root.hasFailedHealth())
+      return false
+    var data = root.statusData || {}
+    return data.phase === "failed" || root.healthIsLatest()
+  }
+
+  function staleDuringCheck() {
+    return root.checkRunning || Boolean(root.statusData && root.statusData.phase === "checking")
   }
 
   function startCheck() {
+    if (root.checkRunning || checkProcess.running)
+      return
     root.setActionNote("Checking…", "check")
     root.checkRunning = true
     root.checkAwaitingStatus = false
@@ -962,11 +1071,99 @@ BarWidget {
     return text.length >= 10 ? text.substring(0, 10) : text
   }
 
+  // Only Arch Linux news pages open from the window. The host is fixed by
+  // the pattern, so userinfo, other hosts, other schemes, whitespace and
+  // control characters are all refused.
+  readonly property string archNewsUrl: "https://archlinux.org/news/"
+
   function safeExternalLink(raw) {
-    var link = raw ? String(raw).trim() : ""
-    if (link.indexOf("https://") === 0 && link.length <= 300)
-      return link
+    var link = raw ? String(raw) : ""
+    if (link.length === 0 || link.length > 300)
+      return ""
+    if (!/^https:\/\/(www\.)?archlinux\.org\/[\x21-\x7e]*$/.test(link))
+      return ""
+    return link
+  }
+
+  function openExternal(raw) {
+    var safeUrl = root.safeExternalLink(raw)
+    if (safeUrl)
+      Qt.openUrlExternally(safeUrl)
+  }
+
+  // A post id goes to ack-news as an argument, so it must be plain text that
+  // can never be read as an option.
+  function safeNewsId(raw) {
+    var id = (raw === undefined || raw === null) ? "" : String(raw)
+    if (id.length === 0 || id.length > 300 || id.charAt(0) === "-")
+      return ""
+    if (/[\x00-\x1f\x7f]/.test(id) || id.trim() !== id)
+      return ""
+    return id
+  }
+
+  // The ids of every blocking post shown in the panel, or [] when any shown
+  // post has no usable id: the window never acknowledges a post it did not
+  // show, and never acknowledges only part of what it showed.
+  function blockingNewsIds() {
+    var items = root.blockingNewsItems()
+    var ids = []
+    for (var i = 0; i < items.length; i++) {
+      var id = root.safeNewsId(items[i].id)
+      if (id === "")
+        return []
+      if (ids.indexOf(id) < 0)
+        ids.push(id)
+    }
+    return ids
+  }
+
+  function blockingNewsKey() {
+    var items = root.blockingNewsItems()
+    var raw = []
+    for (var i = 0; i < items.length; i++)
+      raw.push(JSON.stringify(items[i].id === undefined ? null : items[i].id))
+    return (root.hasBlockingNews() ? "1|" : "0|") + raw.join(",")
+  }
+
+  function ackNewsCommand(ids) {
+    var command = ["omarchy-safe-update", "ack-news", "--yes"]
+    for (var i = 0; i < ids.length; i++)
+      command.push("--id", ids[i])
+    return command
+  }
+
+  function canAckNews() {
+    return !root.ackNewsRunning && root.blockingNewsIds().length > 0
+  }
+
+  function ackNewsBlockedReason() {
+    if (root.blockingNewsItems().length === 0)
+      return "The post details did not load. Run Check, or read the news and run: omarchy-safe-update ack-news"
+    if (root.blockingNewsIds().length === 0)
+      return "A post here has no usable id. Read it, then run: omarchy-safe-update ack-news"
     return ""
+  }
+
+  function startAckNews() {
+    var ids = root.blockingNewsIds()
+    root.confirmingAckNews = false
+    if (ids.length === 0 || root.ackNewsRunning)
+      return
+    ackNewsProcess.command = root.ackNewsCommand(ids)
+    root.ackNewsRunning = true
+    ackNewsProcess.running = true
+  }
+
+  property string lastBlockingNewsKey: ""
+
+  // A status reload that changes which posts block resets the confirm step,
+  // so Confirm only ever acknowledges the posts that were on screen.
+  function noteBlockingNewsChange() {
+    var key = root.blockingNewsKey()
+    if (key !== root.lastBlockingNewsKey)
+      root.confirmingAckNews = false
+    root.lastBlockingNewsKey = key
   }
 
   // --- Arch news gate ---
@@ -1067,12 +1264,72 @@ BarWidget {
   }
 
   function preflightHasBlocking() {
+    return root.preflightBlockingCount() > 0 || Boolean(root.statusData && root.statusData.preflight_ok === false)
+  }
+
+  function preflightExplicitBlocking() {
     var items = root.preflightItems()
     for (var i = 0; i < items.length; i++) {
       if (items[i] && items[i].blocking)
         return true
     }
-    return Boolean(root.statusData && root.statusData.preflight_ok === false)
+    return false
+  }
+
+  // A row blocks when the backend says so. When preflight_ok is false but no
+  // row carries the flag, every failing row counts as blocking, so the
+  // header, the rows and the card tone always agree.
+  function preflightRowBlocking(item) {
+    if (!item)
+      return false
+    if (item.blocking)
+      return true
+    if (item.ok)
+      return false
+    return Boolean(root.statusData && root.statusData.preflight_ok === false) && !root.preflightExplicitBlocking()
+  }
+
+  function preflightBlockingCount() {
+    var items = root.preflightFailingItems()
+    var count = 0
+    for (var i = 0; i < items.length; i++) {
+      if (root.preflightRowBlocking(items[i]))
+        count += 1
+    }
+    return count
+  }
+
+  function preflightWarningCount() {
+    return root.preflightFailingItems().length - root.preflightBlockingCount()
+  }
+
+  function preflightHeaderBadges() {
+    if (root.preflightAllOk())
+      return [{ glyph: "✓", label: "All passed", tone: "ok" }]
+    var badges = []
+    var blocked = root.preflightBlockingCount()
+    var warnings = root.preflightWarningCount()
+    if (blocked > 0)
+      badges.push({ glyph: "■", label: blocked + " blocked", tone: "danger" })
+    else if (root.preflightHasBlocking())
+      badges.push({ glyph: "■", label: "Blocked", tone: "danger" })
+    if (warnings > 0)
+      badges.push({ glyph: "◆", label: warnings + (warnings === 1 ? " warning" : " warnings"), tone: "warning" })
+    return badges
+  }
+
+  // Passing rows as chips. A snapshot row is left out when the snapshot
+  // badge already shows, so the snapshot is reported once.
+  function preflightPassingChips() {
+    var items = root.preflightPassingItems()
+    var snapshotShown = root.snapshotBadgeInfo().visible
+    var out = []
+    for (var i = 0; i < items.length; i++) {
+      if (snapshotShown && String(items[i].name || "").indexOf("snapshot") === 0)
+        continue
+      out.push(items[i])
+    }
+    return out
   }
 
   function preflightAllOk() {
@@ -1094,9 +1351,9 @@ BarWidget {
     var data = root.statusData || {}
     var strategy = data.snapshot_strategy ? String(data.snapshot_strategy) : ""
     if (strategy === "pacman-hook")
-      return { visible: true, glyph: "✓", label: "Snapshot: snap-pac hook", tone: "ok" }
+      return { visible: true, glyph: "✓", label: "Snapshot ready · snap-pac", tone: "ok" }
     if (strategy === "osu-managed")
-      return { visible: true, glyph: "✓", label: "Snapshot: ready", tone: "ok" }
+      return { visible: true, glyph: "✓", label: "Snapshot ready", tone: "ok" }
     if (strategy === "unavailable")
       return { visible: true, glyph: "■", label: "Snapshot: unavailable", tone: "danger" }
     if (strategy === "skipped")
@@ -1197,10 +1454,22 @@ BarWidget {
   }
 
   function riskBadgeLabel(item) {
-    var lvl = item.risk_level === "high" ? "High" : "Medium"
+    var lvl = item.risk_level === "high" ? "High" : (item.risk_level === "medium" ? "Medium" : "Low")
     if (item.risk_reason)
       return lvl + " · " + item.risk_reason
-    return lvl + " risk"
+    return lvl === "Low" ? "Low" : (lvl + " risk")
+  }
+
+  function riskBadgeGlyph(item) {
+    if (item.risk_level === "high") return "▲"
+    if (item.risk_level === "medium") return "◆"
+    return "●"
+  }
+
+  function riskBadgeTone(item) {
+    if (item.risk_level === "high") return "danger"
+    if (item.risk_level === "medium") return "warning"
+    return "neutral"
   }
 
   function extraCategorySummary() {
@@ -1247,6 +1516,47 @@ BarWidget {
   function pacnewFilesList() {
     var data = root.statusData || {}
     return (data.pacnew_files && data.pacnew_files.length) ? data.pacnew_files : []
+  }
+
+  // Failed units not already named by a failed health row, so a unit is
+  // listed once.
+  function extraFailedUnits() {
+    var units = root.failedUnitsList()
+    var failed = root.failedHealthResults()
+    var out = []
+    for (var i = 0; i < units.length; i++) {
+      var unit = String(units[i])
+      var named = false
+      for (var j = 0; j < failed.length && !named; j++) {
+        var row = failed[j] || {}
+        var rowUnits = row.units || []
+        for (var k = 0; k < rowUnits.length; k++) {
+          if (String(rowUnits[k]) === unit)
+            named = true
+        }
+        if (!named && String(row.detail || "").indexOf(unit) >= 0)
+          named = true
+      }
+      if (!named && out.indexOf(unit) < 0)
+        out.push(unit)
+    }
+    return out
+  }
+
+  function pacnewPreview() {
+    return root.pacnewFilesList().slice(0, 3).map(function(path) { return String(path) })
+  }
+
+  function pacnewSummary() {
+    var count = root.pacnewFilesList().length
+    if (count === 0)
+      return ""
+    return count + (count === 1 ? " .pacnew or .pacsave file" : " .pacnew or .pacsave files") + " in /etc to review"
+  }
+
+  function pacnewMoreText() {
+    var extra = root.pacnewFilesList().length - 3
+    return extra > 0 ? ("… and " + extra + " more") : ""
   }
 
   function hasHealthReport() {
@@ -1307,7 +1617,7 @@ BarWidget {
   function pacmanLockStatusText() {
     var info = root.recoveryInfo()
     if (info.pacman_running)
-      return "Pacman lock: live (pacman is running)"
+      return "Pacman lock: live or unknown — do not remove"
     if (info.stale_lock)
       return "Pacman lock: stale (no pacman running)"
     if (info.lock_present)
@@ -1337,6 +1647,19 @@ BarWidget {
     var phase = data.phase || ""
     var label = data.label || ""
     return phase === "failed" || label === "Check failed" || label === "Failed" || label === "Stopped" || label === "Status unavailable"
+  }
+
+  function showErrorCard() {
+    return root.hasErrorState() && !root.hasRecovery() && !root.hasFailedHealth()
+  }
+
+  // The hero keeps one short line; the error card below carries the full
+  // message with Retry check, so the message is never shown twice.
+  function heroDetailText() {
+    var data = root.statusData || {}
+    if (root.showErrorCard())
+      return "Details and Retry check are below."
+    return data.detail ? String(data.detail) : ""
   }
 
   function errorStateTitle() {
@@ -1507,11 +1830,15 @@ BarWidget {
         }
         try {
           root.statusData = JSON.parse(text)
-          root.finishCheckStatus()
         } catch (err) {
           root.statusData = { label: "Status unavailable", phase: "failed", color: "orange", detail: "Could not read updater status.", packages: [], categories: {}, package_count: 0 }
-          root.finishCheckStatus()
         }
+        root.noteBlockingNewsChange()
+        root.finishCheckStatus()
+        // A reload that blocks approval drops a pending confirm, so it never
+        // comes back by itself once the block clears.
+        if (!root.canApprove())
+          root.confirming = false
       }
     }
     onRunningChanged: {
@@ -1562,7 +1889,6 @@ BarWidget {
 
   Process {
     id: ackNewsProcess
-    command: ["omarchy-safe-update", "ack-news", "--yes"]
     onExited: function(exitCode) {
       if (!root.ackNewsRunning)
         return
@@ -1655,20 +1981,27 @@ BarWidget {
     property bool actionEnabled: true
     property bool alignLeft: false
     property bool showCheck: false
+    // A text link: no inset, so its label lines up with the body text above.
+    property bool flushLeft: false
     signal clicked()
     readonly property color accentTone: root.accentColor()
     readonly property bool highContrast: root.look().high_contrast
-    readonly property real leftInset: action.alignLeft ? (action.chosen ? 14 : 12) : 12
-    readonly property real rightInset: 12
+    readonly property bool leftAligned: action.alignLeft || action.flushLeft
+    readonly property real leftInset: action.flushLeft ? 0 : (action.alignLeft ? (action.chosen ? 14 : 12) : 12)
+    readonly property real rightInset: action.flushLeft ? 2 : 12
     readonly property real checkExtra: checkGlyph.visible ? (Math.ceil(checkGlyph.implicitWidth) + labelRow.spacing) : 0
     readonly property real maxLabelWidth: Math.max(0, action.width - action.leftInset - action.rightInset - action.checkExtra)
-    implicitWidth: Math.max(88, Math.ceil(labelText.implicitWidth) + action.checkExtra + action.leftInset + action.rightInset + 4)
-    implicitHeight: Math.max(36, labelText.implicitHeight + 16)
+    implicitWidth: action.flushLeft
+      ? Math.ceil(labelText.implicitWidth) + action.checkExtra + action.rightInset
+      : Math.max(88, Math.ceil(labelText.implicitWidth) + action.checkExtra + action.leftInset + action.rightInset + 4)
+    implicitHeight: action.flushLeft ? Math.ceil(labelText.implicitHeight) + 8 : Math.max(36, labelText.implicitHeight + 16)
     clip: true
     radius: 8
     opacity: actionEnabled ? 1 : 0.42
     scale: actionMouse.pressed && action.actionEnabled && !root.look().reduced_motion ? 0.985 : 1
     color: {
+      if (action.flushLeft)
+        return "transparent"
       if (action.quiet)
         return actionMouse.containsMouse && actionEnabled ? Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, 0.12) : "transparent"
       if (action.primary && actionEnabled)
@@ -1702,9 +2035,9 @@ BarWidget {
     Row {
       id: labelRow
       anchors.verticalCenter: parent.verticalCenter
-      anchors.left: action.alignLeft ? parent.left : undefined
-      anchors.leftMargin: action.alignLeft ? action.leftInset : 0
-      anchors.horizontalCenter: action.alignLeft ? undefined : parent.horizontalCenter
+      anchors.left: action.leftAligned ? parent.left : undefined
+      anchors.leftMargin: action.leftAligned ? action.leftInset : 0
+      anchors.horizontalCenter: action.leftAligned ? undefined : parent.horizontalCenter
       spacing: 6
       Text {
         id: checkGlyph
@@ -1722,11 +2055,11 @@ BarWidget {
         width: Math.min(Math.ceil(implicitWidth), action.maxLabelWidth)
         text: action.label
         textFormat: Text.PlainText
-        color: action.quiet ? root.secondaryTextColor() : root.primaryTextColor()
+        color: action.flushLeft ? root.toneTextColor("info") : (action.quiet ? root.secondaryTextColor() : root.primaryTextColor())
         font.family: Style.font.family
         font.pixelSize: root.bodySize()
         font.bold: (action.primary && action.actionEnabled) || action.chosen
-        font.underline: action.quiet && actionMouse.containsMouse && action.actionEnabled
+        font.underline: (action.flushLeft || (action.quiet && actionMouse.containsMouse)) && action.actionEnabled
         elide: Text.ElideRight
         anchors.verticalCenter: parent.verticalCenter
       }
@@ -1789,6 +2122,52 @@ BarWidget {
     }
   }
 
+  // One numbered step: a short sentence, then its command alone on a
+  // monospace line that never wraps (it elides instead).
+  component CommandStep: Column {
+    id: step
+    property int number: 1
+    property string text: ""
+    property string command: ""
+    width: parent ? parent.width : 0
+    spacing: 3
+    Text {
+      textFormat: Text.PlainText
+      text: step.number + ". " + step.text
+      color: root.primaryTextColor()
+      font.family: Style.font.family
+      font.pixelSize: root.smallSize()
+      lineHeight: 1.28
+      width: parent.width
+      wrapMode: Text.Wrap
+    }
+    Rectangle {
+      visible: step.command !== ""
+      x: 16
+      width: Math.min(parent.width - 16, Math.ceil(stepCommand.implicitWidth) + 16)
+      height: visible ? Math.ceil(stepCommand.implicitHeight) + 8 : 0
+      radius: 6
+      color: root.surfaceFill()
+      border.width: 1
+      border.color: root.surfaceBorder()
+      Text {
+        id: stepCommand
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: step.command
+        color: root.primaryTextColor()
+        font.family: "monospace"
+        font.pixelSize: root.smallSize()
+        wrapMode: Text.NoWrap
+        elide: Text.ElideRight
+      }
+    }
+  }
+
   component UpdateCard: Rectangle {
     id: card
     property string heading: ""
@@ -1801,7 +2180,7 @@ BarWidget {
     color: root.surfaceFill()
     border.width: root.look().high_contrast ? 1.5 : 1
     border.color: root.surfaceBorder()
-    implicitHeight: cardColumn.implicitHeight + 22
+    implicitHeight: cardColumn.implicitHeight + root.cardPadY() * 2
     height: visible ? implicitHeight : 0
     Column {
       id: cardColumn
@@ -1810,7 +2189,7 @@ BarWidget {
       anchors.top: parent.top
       anchors.leftMargin: 14
       anchors.rightMargin: 14
-      anchors.topMargin: 11
+      anchors.topMargin: root.cardPadY()
       spacing: 8
       Item {
         width: parent.width
@@ -1830,30 +2209,13 @@ BarWidget {
           font.bold: true
           elide: Text.ElideRight
         }
-        Rectangle {
+        StatusBadge {
           id: countBadge
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          radius: 999
-          implicitWidth: countText.implicitWidth + 14
-          implicitHeight: countText.implicitHeight + 6
-          width: implicitWidth
-          height: implicitHeight
-          color: card.hasItems
-            ? Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.28 : 0.16)
-            : Qt.rgba(Commons.Color.foreground.r, Commons.Color.foreground.g, Commons.Color.foreground.b, root.look().high_contrast ? 0.14 : 0.07)
-          border.width: 1
-          border.color: card.hasItems ? root.accentColor() : root.surfaceBorder()
-          Text {
-            id: countText
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: card.hasItems ? (card.items.length + " waiting") : "None"
-            color: card.hasItems ? (root.look().high_contrast ? root.primaryTextColor() : root.accentColor()) : root.secondaryTextColor()
-            font.family: Style.font.family
-            font.pixelSize: root.smallSize()
-            font.bold: card.hasItems
-          }
+          glyph: card.hasItems ? "▲" : "●"
+          label: card.hasItems ? (card.items.length + " waiting") : "None"
+          tone: card.hasItems ? "info" : "neutral"
         }
       }
       Rectangle {
@@ -1981,13 +2343,25 @@ BarWidget {
           anchors.leftMargin: 18
           anchors.verticalCenter: parent.verticalCenter
           spacing: 12
-          Image {
-            source: Qt.resolvedUrl("omarchy-safe-update.svg")
-            width: 32
-            height: 32
+          // The logo keeps a rounded tile with a visible edge in every
+          // look, so it never melts into a dark or high-contrast header.
+          Rectangle {
+            id: logoTile
+            width: 36
+            height: 36
+            radius: 9
             anchors.verticalCenter: parent.verticalCenter
-            sourceSize.width: 32
-            sourceSize.height: 32
+            color: "#1f2933"
+            border.width: root.look().high_contrast ? 1.5 : 1
+            border.color: root.surfaceBorder()
+            Image {
+              anchors.centerIn: parent
+              source: Qt.resolvedUrl("omarchy-safe-update.svg")
+              width: 32
+              height: 32
+              sourceSize.width: 32
+              sourceSize.height: 32
+            }
           }
           Text {
             textFormat: Text.PlainText
@@ -2066,15 +2440,25 @@ BarWidget {
         anchors.leftMargin: 16
         anchors.topMargin: 14
         anchors.bottomMargin: 16
-        width: 196
+        // Grows with Larger text so "Update / Approve" never clips.
+        width: Math.min(260, Math.max(196, Math.ceil(approveLabelMeasure.advanceWidth) + 44))
         spacing: 8
+        TextMetrics {
+          id: approveLabelMeasure
+          font.family: Style.font.family
+          font.pixelSize: root.bodySize()
+          font.bold: true
+          text: "Update / Approve"
+        }
         ActionButton {
           width: parent.width
           alignLeft: true
-          label: "Check"
+          label: root.staleDuringCheck() ? "Checking…" : "Check"
+          actionEnabled: !root.staleDuringCheck()
           onClicked: root.startCheck()
         }
         ActionButton {
+          id: approveButton
           width: parent.width
           alignLeft: true
           label: "Update / Approve"
@@ -2087,6 +2471,19 @@ BarWidget {
             root.confirming = true
             root.leaveView(token)
           }
+        }
+        Text {
+          id: approveReasonText
+          visible: !root.canApprove()
+          width: parent.width
+          leftPadding: 4
+          textFormat: Text.PlainText
+          text: root.approveBlockedReason()
+          color: root.secondaryTextColor()
+          font.family: Style.font.family
+          font.pixelSize: root.smallSize()
+          lineHeight: 1.2
+          wrapMode: Text.Wrap
         }
         Rectangle {
           width: parent.width
@@ -2180,7 +2577,7 @@ BarWidget {
         Column {
           id: column
           width: scroller.width
-          spacing: 10
+          spacing: root.look().large_text ? 8 : 10
 
           Rectangle {
             id: statusHero
@@ -2189,7 +2586,9 @@ BarWidget {
             radius: 10
             color: root.surfaceFill()
             border.width: root.look().high_contrast ? 1.5 : 1
-            border.color: root.look().high_contrast ? root.surfaceBorder() : Qt.rgba(root.statusColor().r, root.statusColor().g, root.statusColor().b, 0.34)
+            // One tinted edge plus the rail; high contrast strengthens the
+            // tint instead of adding a second grey border.
+            border.color: Qt.rgba(root.statusColor().r, root.statusColor().g, root.statusColor().b, root.look().high_contrast ? 0.80 : 0.34)
             implicitHeight: heroColumn.implicitHeight + 20
             height: visible ? implicitHeight : 0
 
@@ -2221,7 +2620,7 @@ BarWidget {
                 Text {
                   id: heroGlyph
                   textFormat: Text.PlainText
-                  text: root.iconGlyph()
+                  text: root.heroGlyph()
                   color: root.statusColor()
                   font.family: Style.font.family
                   font.pixelSize: root.titleSize()
@@ -2255,7 +2654,7 @@ BarWidget {
                 StatusBadge {
                   id: heroRebootBadge
                   visible: root.rebootRequired()
-                  glyph: "↻"
+                  glyph: "!"
                   label: "Reboot required"
                   tone: "warning"
                   maxWidth: parent.width
@@ -2281,9 +2680,9 @@ BarWidget {
               }
 
               Text {
-                visible: Boolean(root.statusData && root.statusData.detail)
+                visible: root.heroDetailText() !== ""
                 textFormat: Text.PlainText
-                text: root.statusData && root.statusData.detail ? root.statusData.detail : ""
+                text: root.heroDetailText()
                 color: root.primaryTextColor()
                 font.family: Style.font.family
                 font.pixelSize: root.bodySize()
@@ -2295,7 +2694,7 @@ BarWidget {
           }
 
           Rectangle {
-            visible: root.confirming && !root.settingsOpen && !root.helpOpen
+            visible: root.confirming && root.canApprove() && !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
             color: Qt.rgba(root.accentColor().r, root.accentColor().g, root.accentColor().b, root.look().high_contrast ? 0.16 : 0.09)
@@ -2324,7 +2723,7 @@ BarWidget {
               Text {
                 visible: root.rebootRequired()
                 textFormat: Text.PlainText
-                text: "↻ A restart will be needed after this update finishes."
+                text: "! A restart will be needed after this update finishes."
                 color: root.toneTextColor("warning")
                 font.family: Style.font.family
                 font.pixelSize: root.smallSize()
@@ -2337,8 +2736,11 @@ BarWidget {
                 ActionButton {
                   label: "Confirm"
                   primary: true
+                  actionEnabled: root.canApprove()
                   onClicked: {
                     root.confirming = false
+                    if (!root.canApprove())
+                      return
                     approveProcess.running = true
                   }
                 }
@@ -2360,7 +2762,7 @@ BarWidget {
             color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.16 : 0.08)
             border.width: root.look().high_contrast ? 2 : 1
             border.color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.90 : 0.55)
-            implicitHeight: recoveryColumn.implicitHeight + 22
+            implicitHeight: recoveryColumn.implicitHeight + root.cardPadY() * 2
             height: visible ? implicitHeight : 0
 
             Rectangle {
@@ -2382,8 +2784,8 @@ BarWidget {
               anchors.top: parent.top
               anchors.leftMargin: 18
               anchors.rightMargin: 14
-              anchors.topMargin: 11
-              spacing: 8
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
 
               Flow {
                 width: parent.width
@@ -2494,14 +2896,14 @@ BarWidget {
           // --- Check / status error state card ---
           Rectangle {
             id: errorStateCard
-            visible: root.hasErrorState() && !root.hasRecovery() && !root.hasFailedHealth() && !root.settingsOpen && !root.helpOpen
+            visible: root.showErrorCard() && !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
             readonly property color cardTone: root.toneColor("danger")
             color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.14 : 0.07)
             border.width: root.look().high_contrast ? 2 : 1
             border.color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.85 : 0.50)
-            implicitHeight: errorStateCol.implicitHeight + 22
+            implicitHeight: errorStateCol.implicitHeight + root.cardPadY() * 2
             height: visible ? implicitHeight : 0
 
             Rectangle {
@@ -2523,8 +2925,8 @@ BarWidget {
               anchors.top: parent.top
               anchors.leftMargin: 18
               anchors.rightMargin: 14
-              anchors.topMargin: 11
-              spacing: 8
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
 
               Flow {
                 width: parent.width
@@ -2571,7 +2973,7 @@ BarWidget {
             color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.16 : 0.08)
             border.width: root.look().high_contrast ? 2 : 1
             border.color: Qt.rgba(cardTone.r, cardTone.g, cardTone.b, root.look().high_contrast ? 0.90 : 0.55)
-            implicitHeight: archNewsBlockCol.implicitHeight + 22
+            implicitHeight: archNewsBlockCol.implicitHeight + root.cardPadY() * 2
             height: visible ? implicitHeight : 0
 
             Rectangle {
@@ -2593,8 +2995,8 @@ BarWidget {
               anchors.top: parent.top
               anchors.leftMargin: 18
               anchors.rightMargin: 14
-              anchors.topMargin: 11
-              spacing: 8
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
 
               Flow {
                 width: parent.width
@@ -2611,7 +3013,9 @@ BarWidget {
                 }
                 StatusBadge {
                   glyph: "!"
-                  label: Math.max(1, root.blockingNewsItems().length) + " manual intervention"
+                  label: root.blockingNewsItems().length > 0
+                    ? (root.blockingNewsItems().length + " manual intervention")
+                    : "Manual intervention"
                   tone: "danger"
                   maxWidth: parent.width
                 }
@@ -2619,7 +3023,9 @@ BarWidget {
 
               Text {
                 textFormat: Text.PlainText
-                text: "Approval is paused until you read these Arch Linux news posts and acknowledge them."
+                text: root.blockingNewsItems().length > 0
+                  ? "Approval is paused until you read these Arch Linux news posts and acknowledge them."
+                  : "Approval is paused. Arch news reported a post that needs manual intervention, but its details did not load."
                 color: root.secondaryTextColor()
                 font.family: Style.font.family
                 font.pixelSize: root.smallSize()
@@ -2684,13 +3090,51 @@ BarWidget {
                       visible: root.safeExternalLink(modelData.link) !== ""
                       width: Math.min(implicitWidth, parent.width)
                       quiet: true
-                      label: "Read full post ↗"
-                      onClicked: {
-                        var safeUrl = root.safeExternalLink(modelData.link)
-                        if (safeUrl)
-                          Qt.openUrlExternally(safeUrl)
-                      }
+                      flushLeft: true
+                      label: "Read full post"
+                      onClicked: root.openExternal(modelData.link)
                     }
+                  }
+                }
+              }
+
+              // No post details to show: point at the news page instead of
+              // pretending there is a post to read here.
+              Rectangle {
+                id: newsFallbackRow
+                visible: root.blockingNewsItems().length === 0
+                width: archNewsBlockCol.width
+                radius: 8
+                color: root.subtleSurfaceFill()
+                border.width: 1
+                border.color: root.surfaceBorder()
+                implicitHeight: newsFallbackCol.implicitHeight + 16
+                height: visible ? implicitHeight : 0
+                Column {
+                  id: newsFallbackCol
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.top: parent.top
+                  anchors.leftMargin: 11
+                  anchors.rightMargin: 11
+                  anchors.topMargin: 8
+                  spacing: 4
+                  Text {
+                    textFormat: Text.PlainText
+                    text: "◆ Read the latest Arch Linux news before updating."
+                    color: root.primaryTextColor()
+                    font.family: Style.font.family
+                    font.pixelSize: root.bodySize()
+                    font.bold: true
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                  }
+                  ActionButton {
+                    width: Math.min(implicitWidth, parent.width)
+                    quiet: true
+                    flushLeft: true
+                    label: "Open archlinux.org/news"
+                    onClicked: root.openExternal(root.archNewsUrl)
                   }
                 }
               }
@@ -2704,18 +3148,35 @@ BarWidget {
                   width: Math.min(implicitWidth, parent.width)
                   label: root.ackNewsRunning ? "Acknowledging…" : "Acknowledge news"
                   primary: true
-                  actionEnabled: !root.ackNewsRunning
-                  onClicked: root.confirmingAckNews = true
+                  actionEnabled: root.canAckNews()
+                  onClicked: {
+                    if (root.canAckNews())
+                      root.confirmingAckNews = true
+                  }
                 }
               }
 
+              Text {
+                visible: !root.ackNewsRunning && root.ackNewsBlockedReason() !== ""
+                textFormat: Text.PlainText
+                text: root.ackNewsBlockedReason()
+                color: root.secondaryTextColor()
+                font.family: Style.font.family
+                font.pixelSize: root.smallSize()
+                lineHeight: 1.28
+                width: parent.width
+                wrapMode: Text.Wrap
+              }
+
               Column {
-                visible: root.confirmingAckNews
+                visible: root.confirmingAckNews && root.canAckNews()
                 width: parent.width
                 spacing: 8
                 Text {
                   textFormat: Text.PlainText
-                  text: "Confirm you have read the Arch news post(s) and completed any required manual steps?"
+                  text: root.blockingNewsIds().length === 1
+                    ? "Confirm you have read this Arch news post and completed any required manual steps?"
+                    : "Confirm you have read these " + root.blockingNewsIds().length + " Arch news posts and completed any required manual steps?"
                   color: root.primaryTextColor()
                   font.family: Style.font.family
                   font.pixelSize: root.smallSize()
@@ -2731,12 +3192,8 @@ BarWidget {
                     width: Math.min(implicitWidth, parent.width)
                     label: "Confirm acknowledge"
                     primary: true
-                    actionEnabled: !root.ackNewsRunning
-                    onClicked: {
-                      root.confirmingAckNews = false
-                      root.ackNewsRunning = true
-                      ackNewsProcess.running = true
-                    }
+                    actionEnabled: root.canAckNews()
+                    onClicked: root.startAckNews()
                   }
                   ActionButton {
                     label: "Cancel"
@@ -2807,8 +3264,9 @@ BarWidget {
               ActionButton {
                 width: Math.min(implicitWidth, parent.width)
                 quiet: true
-                label: "Open archlinux.org/news ↗"
-                onClicked: Qt.openUrlExternally("https://archlinux.org/news/")
+                flushLeft: true
+                label: "Open archlinux.org/news"
+                onClicked: root.openExternal(root.archNewsUrl)
               }
             }
           }
@@ -2855,6 +3313,7 @@ BarWidget {
           // --- Pre-flight checks card ---
           Rectangle {
             id: preflightCard
+            opacity: root.staleDuringCheck() ? 0.55 : 1
             visible: root.hasPreflight() && !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
@@ -2866,7 +3325,7 @@ BarWidget {
             border.color: root.preflightAllOk()
               ? root.surfaceBorder()
               : Qt.rgba(failTone.r, failTone.g, failTone.b, root.look().high_contrast ? 0.88 : 0.50)
-            implicitHeight: preflightCol.implicitHeight + 22
+            implicitHeight: preflightCol.implicitHeight + root.cardPadY() * 2
             height: visible ? implicitHeight : 0
 
             Rectangle {
@@ -2889,8 +3348,8 @@ BarWidget {
               anchors.top: parent.top
               anchors.leftMargin: root.preflightAllOk() ? 14 : 18
               anchors.rightMargin: 14
-              anchors.topMargin: 11
-              spacing: 8
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
 
               Flow {
                 width: parent.width
@@ -2905,13 +3364,14 @@ BarWidget {
                   width: Math.min(Math.ceil(implicitWidth), parent.width)
                   wrapMode: Text.Wrap
                 }
-                StatusBadge {
-                  glyph: root.preflightAllOk() ? "✓" : (root.preflightHasBlocking() ? "■" : "◆")
-                  label: root.preflightAllOk()
-                    ? "All passed"
-                    : (root.preflightFailingItems().length + (root.preflightHasBlocking() ? " blocked" : " warning"))
-                  tone: root.preflightAllOk() ? "ok" : (root.preflightHasBlocking() ? "danger" : "warning")
-                  maxWidth: parent.width
+                Repeater {
+                  model: root.preflightHeaderBadges()
+                  StatusBadge {
+                    glyph: modelData.glyph
+                    label: modelData.label
+                    tone: modelData.tone
+                    maxWidth: preflightCol.width
+                  }
                 }
                 StatusBadge {
                   visible: root.snapshotBadgeInfo().visible
@@ -2950,9 +3410,10 @@ BarWidget {
                         width: parent.width
                         spacing: 6
                         StatusBadge {
-                          glyph: modelData.blocking ? "■" : "◆"
-                          label: root.preflightLabel(modelData.name) + (modelData.blocking ? " · Blocked" : " · Warning")
-                          tone: modelData.blocking ? "danger" : "warning"
+                          readonly property bool rowBlocking: root.preflightRowBlocking(modelData)
+                          glyph: rowBlocking ? "■" : "◆"
+                          label: root.preflightLabel(modelData.name) + (rowBlocking ? " · Blocked" : " · Warning")
+                          tone: rowBlocking ? "danger" : "warning"
                           maxWidth: parent.width
                         }
                       }
@@ -2973,11 +3434,11 @@ BarWidget {
 
               // Compact passing pre-flight chips (always icon + text)
               Flow {
-                visible: root.preflightPassingItems().length > 0
+                visible: root.preflightPassingChips().length > 0
                 width: parent.width
                 spacing: 6
                 Repeater {
-                  model: root.preflightPassingItems()
+                  model: root.preflightPassingChips()
                   StatusBadge {
                     glyph: "✓"
                     label: root.preflightLabel(modelData.name) + " OK"
@@ -2992,6 +3453,7 @@ BarWidget {
           // --- Post-update health check card ---
           Rectangle {
             id: healthCard
+            opacity: root.staleDuringCheck() ? 0.55 : 1
             visible: root.hasHealthReport() && !root.settingsOpen && !root.helpOpen
             width: parent.width
             radius: 10
@@ -3003,7 +3465,7 @@ BarWidget {
             border.color: root.healthPassed()
               ? root.surfaceBorder()
               : Qt.rgba(failTone.r, failTone.g, failTone.b, root.look().high_contrast ? 0.90 : 0.55)
-            implicitHeight: healthCol.implicitHeight + 22
+            implicitHeight: healthCol.implicitHeight + root.cardPadY() * 2
             height: visible ? implicitHeight : 0
 
             Rectangle {
@@ -3026,8 +3488,8 @@ BarWidget {
               anchors.top: parent.top
               anchors.leftMargin: root.healthPassed() ? 14 : 18
               anchors.rightMargin: 14
-              anchors.topMargin: 11
-              spacing: 8
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
 
               Flow {
                 width: parent.width
@@ -3046,7 +3508,7 @@ BarWidget {
                   glyph: root.healthPassed() ? "✓" : "■"
                   label: root.healthPassed()
                     ? (root.passedHealthResults().length + " passed")
-                    : (Math.max(1, root.failedHealthResults().length) + " failed")
+                    : (root.failedHealthResults().length > 0 ? (root.failedHealthResults().length + " failed") : "Needs attention")
                   tone: root.healthPassed() ? "ok" : "danger"
                   maxWidth: parent.width
                 }
@@ -3097,14 +3559,14 @@ BarWidget {
                 }
               }
 
-              // Explicit failed systemd units list when present
+              // Failed systemd units that no failed row above already names
               Column {
-                visible: !root.healthPassed() && root.failedUnitsList().length > 0
+                visible: !root.healthPassed() && root.extraFailedUnits().length > 0
                 width: parent.width
                 spacing: 4
                 Text {
                   textFormat: Text.PlainText
-                  text: "Failed systemd units (" + root.failedUnitsList().length + ")"
+                  text: "Other failed systemd units (" + root.extraFailedUnits().length + ")"
                   color: root.secondaryTextColor()
                   font.family: Style.font.family
                   font.pixelSize: root.smallSize()
@@ -3115,7 +3577,7 @@ BarWidget {
                   width: parent.width
                   spacing: 6
                   Repeater {
-                    model: root.failedUnitsList().slice(0, 6)
+                    model: root.extraFailedUnits().slice(0, 6)
                     StatusBadge {
                       glyph: "■"
                       label: String(modelData)
@@ -3142,16 +3604,65 @@ BarWidget {
                 }
               }
 
-              // .pacnew / .pacsave notice when present
-              Text {
+              // .pacnew / .pacsave notice: up to three paths and how to merge them
+              Column {
+                id: pacnewBlock
                 visible: root.pacnewFilesList().length > 0
-                textFormat: Text.PlainText
-                text: "◆ " + root.pacnewFilesList().length + " .pacnew or .pacsave file(s) in /etc to review"
-                color: root.toneTextColor("warning")
-                font.family: Style.font.family
-                font.pixelSize: root.smallSize()
                 width: parent.width
-                wrapMode: Text.Wrap
+                spacing: 3
+                Text {
+                  textFormat: Text.PlainText
+                  text: "◆ " + root.pacnewSummary()
+                  color: root.toneTextColor("warning")
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  font.bold: true
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Repeater {
+                  model: root.pacnewPreview()
+                  Text {
+                    x: 16
+                    width: pacnewBlock.width - 16
+                    textFormat: Text.PlainText
+                    text: String(modelData)
+                    color: root.primaryTextColor()
+                    font.family: "monospace"
+                    font.pixelSize: root.smallSize()
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideMiddle
+                  }
+                }
+                Text {
+                  visible: root.pacnewMoreText() !== ""
+                  x: 16
+                  textFormat: Text.PlainText
+                  text: root.pacnewMoreText()
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: "Review and merge them with pacdiff:"
+                  color: root.secondaryTextColor()
+                  font.family: Style.font.family
+                  font.pixelSize: root.smallSize()
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                }
+                Text {
+                  x: 16
+                  width: pacnewBlock.width - 16
+                  textFormat: Text.PlainText
+                  text: "sudo pacdiff"
+                  color: root.primaryTextColor()
+                  font.family: "monospace"
+                  font.pixelSize: root.smallSize()
+                  wrapMode: Text.NoWrap
+                  elide: Text.ElideRight
+                }
               }
 
               // Clear rollback pointer when health checks fail
@@ -3173,26 +3684,36 @@ BarWidget {
                   anchors.leftMargin: 11
                   anchors.rightMargin: 11
                   anchors.topMargin: 8
-                  spacing: 4
+                  spacing: 6
                   Text {
                     textFormat: Text.PlainText
-                    text: "↺ Rollback & recovery guidance"
-                    color: root.primaryTextColor()
+                    text: "◆ Rollback and recovery steps"
+                    color: root.secondaryTextColor()
                     font.family: Style.font.family
                     font.pixelSize: root.smallSize()
                     font.bold: true
                     width: parent.width
                     wrapMode: Text.Wrap
                   }
-                  Text {
-                    textFormat: Text.PlainText
-                    text: "Reboot into a pre-update Snapper snapshot from the Limine boot menu (or Super+Space → System > Snapshots), then run omarchy snapshot restore. For full instructions run: omarchy-safe-update rollback (or omarchy-safe-update recover if interrupted)."
-                    color: root.secondaryTextColor()
-                    font.family: Style.font.family
-                    font.pixelSize: root.smallSize()
-                    lineHeight: 1.3
-                    width: parent.width
-                    wrapMode: Text.Wrap
+                  CommandStep {
+                    number: 1
+                    text: "To undo the update, boot the pre-update snapshot from the Limine menu, then restore it:"
+                    command: "omarchy snapshot restore"
+                  }
+                  CommandStep {
+                    number: 2
+                    text: "See the full rollback guide:"
+                    command: "omarchy-safe-update rollback"
+                  }
+                  CommandStep {
+                    number: 3
+                    text: "If the update was interrupted, reset it:"
+                    command: "omarchy-safe-update recover"
+                  }
+                  CommandStep {
+                    number: 4
+                    text: "Restore ~/.config from the pre-update backup:"
+                    command: "omarchy-safe-update restore-config"
                   }
                 }
               }
@@ -3508,13 +4029,14 @@ BarWidget {
           // --- Pending updates list with versions, risk flags, and Reboot required badge ---
           Rectangle {
             id: pendingUpdatesCard
+            opacity: root.staleDuringCheck() ? 0.55 : 1
             visible: !root.settingsOpen && !root.helpOpen && !root.isUpToDateEmpty() && !root.isNotCheckedEmpty() && !root.isCheckNeededEmpty() && !root.isInitialLoading()
             width: parent.width
             radius: 10
             color: root.surfaceFill()
             border.width: root.look().high_contrast ? 1.5 : 1
             border.color: root.surfaceBorder()
-            implicitHeight: pendingUpdatesCol.implicitHeight + 22
+            implicitHeight: pendingUpdatesCol.implicitHeight + root.cardPadY() * 2
             height: visible ? implicitHeight : 0
 
             Column {
@@ -3524,35 +4046,48 @@ BarWidget {
               anchors.top: parent.top
               anchors.leftMargin: 14
               anchors.rightMargin: 14
-              anchors.topMargin: 11
-              spacing: 8
+              anchors.topMargin: root.cardPadY()
+              spacing: root.cardGap()
 
-              Flow {
+              // Same header as Plugin updates: title left, count right.
+              Item {
                 width: parent.width
-                spacing: 8
+                implicitHeight: Math.max(pendingTitle.implicitHeight, pendingBadges.implicitHeight)
+                height: implicitHeight
                 Text {
+                  id: pendingTitle
+                  anchors.left: parent.left
+                  anchors.right: pendingBadges.left
+                  anchors.rightMargin: 10
+                  anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: "System updates"
                   color: root.primaryTextColor()
                   font.family: Style.font.family
                   font.pixelSize: root.bodySize()
                   font.bold: true
-                  width: Math.min(Math.ceil(implicitWidth), parent.width)
-                  wrapMode: Text.Wrap
+                  elide: Text.ElideRight
                 }
-                StatusBadge {
-                  glyph: root.pendingTotalCount() > 0 ? "▲" : "●"
-                  label: root.pendingTotalCount() > 0 ? (root.pendingTotalCount() + " waiting") : "None"
-                  tone: root.pendingTotalCount() > 0 ? "info" : "neutral"
-                  maxWidth: parent.width
-                }
-                StatusBadge {
-                  id: pendingRebootBadge
-                  visible: root.rebootRequired()
-                  glyph: "↻"
-                  label: "Reboot required"
-                  tone: "warning"
-                  maxWidth: parent.width
+                Row {
+                  id: pendingBadges
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: 6
+                  StatusBadge {
+                    id: pendingRebootBadge
+                    visible: root.rebootRequired()
+                    glyph: "!"
+                    label: "Reboot required"
+                    tone: "warning"
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                  StatusBadge {
+                    id: pendingCountBadge
+                    glyph: root.pendingTotalCount() > 0 ? "▲" : "●"
+                    label: root.pendingTotalCount() > 0 ? (root.pendingTotalCount() + " waiting") : "None"
+                    tone: root.pendingTotalCount() > 0 ? "info" : "neutral"
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
                 }
               }
 
@@ -3577,7 +4112,7 @@ BarWidget {
               Column {
                 visible: root.pendingPackageRows().length > 0
                 width: parent.width
-                spacing: 7
+                spacing: 10
                 Repeater {
                   model: root.pendingPackageRows()
                   Column {
@@ -3597,7 +4132,10 @@ BarWidget {
                       font.pixelSize: root.smallSize()
                       text: modelData.versionText
                     }
-                    readonly property bool stacked: modelData.versionText !== "" && (pendingNameMeasure.advanceWidth + pendingVerMeasure.advanceWidth + 20 > pendingPkgRow.width)
+                    // Inline when the name and a version of up to 60% of the
+                    // row fit; otherwise the version gets its own line. Either
+                    // way a long version elides in the middle, never wraps.
+                    readonly property bool stacked: modelData.versionText !== "" && (pendingNameMeasure.advanceWidth + Math.min(pendingVerMeasure.advanceWidth, pendingPkgRow.width * 0.6) + 20 > pendingPkgRow.width)
                     Item {
                       width: parent.width
                       implicitHeight: Math.max(pendingPkgName.implicitHeight, pendingPkgVerInline.visible ? pendingPkgVerInline.implicitHeight : 0)
@@ -3621,11 +4159,14 @@ BarWidget {
                         visible: modelData.versionText !== "" && !pendingPkgRow.stacked
                         anchors.right: parent.right
                         anchors.verticalCenter: pendingPkgName.verticalCenter
+                        width: Math.min(Math.ceil(pendingVerMeasure.advanceWidth) + 1, Math.floor(parent.width * 0.6))
                         textFormat: Text.PlainText
                         text: modelData.versionText
                         color: root.secondaryTextColor()
                         font.family: Style.font.family
                         font.pixelSize: root.smallSize()
+                        horizontalAlignment: Text.AlignRight
+                        elide: Text.ElideMiddle
                       }
                     }
                     Text {
@@ -3636,22 +4177,23 @@ BarWidget {
                       color: root.secondaryTextColor()
                       font.family: Style.font.family
                       font.pixelSize: root.smallSize()
-                      wrapMode: Text.Wrap
+                      elide: Text.ElideMiddle
                     }
+                    // Every package row carries a risk chip (a quiet Low one
+                    // when nothing is flagged), so rows keep one height.
                     Flow {
-                      visible: !modelData.more && (modelData.risky || modelData.reboot_needed || modelData.source === "aur")
+                      visible: !modelData.more
                       width: parent.width
                       spacing: 6
                       StatusBadge {
-                        visible: modelData.risky
-                        glyph: modelData.risk_level === "high" ? "▲" : "◆"
+                        glyph: root.riskBadgeGlyph(modelData)
                         label: root.riskBadgeLabel(modelData)
-                        tone: modelData.risk_level === "high" ? "danger" : "warning"
+                        tone: root.riskBadgeTone(modelData)
                         maxWidth: parent.width
                       }
                       StatusBadge {
                         visible: modelData.reboot_needed
-                        glyph: "↻"
+                        glyph: "!"
                         label: "Reboot"
                         tone: "warning"
                         maxWidth: parent.width
@@ -3682,6 +4224,7 @@ BarWidget {
           }
 
           UpdateCard {
+            opacity: root.staleDuringCheck() ? 0.55 : 1
             visible: !root.settingsOpen && !root.helpOpen && (!root.isUpToDateEmpty() && !root.isNotCheckedEmpty() && !root.isCheckNeededEmpty() && !root.isInitialLoading() || root.pluginItems().length > 0)
             heading: "Plugin updates"
             items: root.pluginItems()
@@ -3689,6 +4232,7 @@ BarWidget {
           }
 
           UpdateCard {
+            opacity: root.staleDuringCheck() ? 0.55 : 1
             visible: root.hasThemeUpdates() && !root.settingsOpen && !root.helpOpen
             heading: "Theme updates"
             items: root.themeItems()

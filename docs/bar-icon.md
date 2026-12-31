@@ -27,7 +27,7 @@ The installer adds a Hyprland window rule so that window floats and opens center
 
 The window shows:
 
-- a status line: Up to date, Updates available, Plugin updates available, Retry pending, Recovery needed, or Error, with the matching icon and a prominent **Reboot required** badge when kernel, microcode, firmware, or core system updates require a restart
+- a status line: Recovery needed, Action needed (blocking Arch news or a blocked pre-flight check), Post-update health failed or Health passed, Check failed, Checking, Retry pending, Updates available, Plugin updates available, or Up to date, in that priority order, with the matching icon and a prominent **Reboot required** badge when kernel, microcode, firmware, or core system updates require a restart
 - the last check time in local time, such as Today 2:46 PM
 - **Interrupted-update recovery** card when an update stopped mid-way or left a pacman lock behind, showing live vs. stale lock status and `omarchy-safe-update recover` guidance (never auto-deleting `/var/lib/pacman/db.lck`)
 - **Arch news gate** cards: unread manual-intervention posts with title, date, summary, and **Acknowledge news** (`omarchy-safe-update ack-news`), a subtle confirmation row once acknowledged, or an offline warning banner when the feed cannot be reached
@@ -38,7 +38,7 @@ The window shows:
 - pending theme updates, by theme name, when any are waiting
 - clean empty (up to date / not checked yet), check/status error, and loading states that respect `reduced_motion`
 - **Check**
-- **Update / Approve**, with a confirm step (held back while recovery is needed or blocking Arch news is unacknowledged)
+- **Update / Approve**, with a confirm step. It stays off, with a one-line reason under it, while recovery is needed, blocking Arch news is unacknowledged, a pre-flight check blocks, the last update's health checks failed, the last check failed, status is unavailable, or a check is running
 - **Settings**: one mode choice among Notify only, Approve, and Download, plus the schedule time and the accessibility toggles (all defaulting to off on a fresh install)
 - **Help** opens an in-panel guide. It explains the modes, safety gates and recovery, bar shapes, approval, accessibility, and where the config and logs live. **Back** returns to the status view.
 - The left side holds Check, Update / Approve, Settings, Help, Close, and Quit. The right side shows real check, download, or install progress while something is running. When nothing is running, it shows the safety-gate summaries and pending updates. Notify only shows **Not downloading**.
