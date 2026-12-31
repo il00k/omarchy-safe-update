@@ -1,0 +1,15 @@
+# Developer: wait for coding tools and video calls. Add your own health checks.
+mode = "notify"
+
+[wait]
+on_battery = true
+metered = true
+fullscreen = true
+processes = ["cursor", "code", "zoom", "slack"]
+
+[[health.checks]]
+type = "port"
+host = "127.0.0.1"
+port = 5432
+name = "local-postgres"
+required = false

@@ -1,0 +1,69 @@
+# omarchy-safe-update default config for a single laptop.
+# Notify-only is the out-of-the-box default. Nothing is installed until you approve.
+
+mode = "notify"
+
+[schedule]
+check = "daily"
+on_calendar = "*-*-* 09:00:00"
+randomized_delay = "15m"
+retry_minutes = 15
+install_window = "anytime"
+
+[categories]
+system = true
+omarchy = true
+aur = true
+plugins = false
+themes = false
+firmware = false
+mise = true
+flatpak = true
+snap = true
+extra_apps = false
+cleanup = false
+self = false
+
+[wait]
+enabled = true
+on_battery = true
+min_battery_percent = 0
+metered = true
+fullscreen = true
+idle_minutes = 0
+processes = []
+recheck_minutes = 10
+
+[quiet_hours]
+enabled = true
+start = "22:00"
+end = "08:00"
+
+[backup]
+keep = 5
+require_snapshot = true
+
+[health]
+network = true
+display = true
+shell = true
+retry_seconds = 120
+checks = []
+
+[notifications]
+desktop = true
+
+[accessibility]
+color_palette = "theme"
+status_text_labels = true
+high_contrast = false
+distinct_shapes = true
+large_text = false
+plain_notifications = true
+reduced_motion = false
+
+[disk]
+min_free_gb = 10
+
+[approval]
+expires_hours = 24

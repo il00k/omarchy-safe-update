@@ -1,0 +1,39 @@
+# Changelog
+
+## 0.1.0 — unreleased
+
+First version of Omarchy Safe Update.
+
+- User-level installer, timers, and bar status. Notify-only by default.
+- Checks for system, AUR, mise, Flatpak, Snap, firmware, plugins, and themes.
+- Installs only after approval, through Omarchy's own `omarchy update`.
+- Wait-while conditions, quiet hours, `~/.config` backup, health checks, and rollback guidance.
+- Optional argument-less download helper with a private scratch database.
+- The OmaKeel hook module stays in the repo for a later tie-in. v1 does not call it, and there is no config key that turns it on.
+- Profiles for a single laptop, developer, gamer, and multi-machine note.
+- Documentation in `docs/`, plus security, contributing, and repository templates.
+- Firmware stays a separate Omarchy step. Metered checks accept ordinary `nmcli` output. Cancel, pause, category updates, and config restore fail closed instead of reporting a false success.
+- Accessibility look settings are optional. The default palette follows the Omarchy theme. Colorblind-safe blue/orange/gray, labels, shapes, contrast, larger text, plain notifications, and reduced motion can be toggled.
+- The bar widget uses WidgetButton properties that current Omarchy actually exposes. Larger text sets `fontSize`, and high contrast draws a bold label beside the button.
+- The installer rescans the Omarchy plugin registry, retries enable, and reports a widget enable failure instead of hiding it.
+- The retry timer starts only while a check or install is waiting to be tried again.
+- The installer adds a user-level app menu entry with its own icon. It opens a terminal status view with check, update now, and settings. The uninstaller removes that entry.
+- The bar widget imports Omarchy theme colors with the Commons namespace, so the status text stays readable. The app menu name is Safe Update, in the System category only.
+- Plugin and theme notices use singular and plural wording, such as "2 plugin updates are available and stay notify-only."
+- A stopped install clears a pending retry. An expired pause can resume retries. Disabling timers stays in effect until timers are applied again. The desktop entry quotes its command and does not write through a symlink.
+- The bar shows an icon with a distinct shape for each state. Clicking it opens a status popup that stays open until Close or Esc. The popup lists pending system and plugin updates by name and can check, approve, and change settings. It does not need Tk.
+- The bar widget uses Quickshell `IpcHandler`, not `ShellIpc`, so it can load on current Omarchy releases. Settings saves queue overlapping clicks, keep custom schedule constraints, and restore timer units if applying a new schedule fails.
+- Queued settings saves start again after the previous save process has fully stopped, including when the command fails to start.
+- A settings save keeps the real exit code even if the process reports that it has stopped before the exit signal arrives.
+- The popup action buttons wrap so Close stays inside the popup, including with larger text. Mode is one choice among Notify only, Approve, and Download.
+- The status view is a centered floating window. Drag the title to move it. The installer adds a Hyprland rule for that window, and the uninstaller removes the rule.
+- The Hyprland rule is added through a symlinked config, unowned rule files are left alone, and uninstall leaves the config intact if the end marker is missing.
+- The status window has a clearer header, larger text, update cards, and a pinned button bar. Plugin updates show as updates available, and the last check time uses the local clock.
+- Opening Settings grows the status window downward and keeps the top edge in place. The window moves up only when the bottom would leave the screen, and it stays below the bar.
+- The status window has a Help view. Help opens it, and Back returns to the status view.
+- The status window uses a left button column and a right progress pane. Progress comes from check steps and from pacman or Omarchy output. Notify only shows Not downloading.
+- Help keeps the top edge in place, scrolls when it does not fit, and Back restores the previous position. A Check lists the real check steps and says Checking until it finishes. The update terminal restores its original mode after a stdin read error. Uninstall tries to remove the optional helper and sudoers file.
+- Help restore waits until the window has actually moved, and closing the window does not reuse the previous Help position. Checking stays visible until the check command finishes and the following status refresh returns.
+- A Help resize retry keeps the first saved top edge. Closing and reopening the window ignores a fit that belonged to the previous open.
+- Help ignores a saved position from an earlier window session. A failed fit-session write is retried and does not count as a successful resize.
+- A resize keeps the window on screen. The top edge moves only when the current position would leave the window under the bar or off screen. A retry restores the saved top-left even if the size changed, and a stale fit does not clear a newer origin.

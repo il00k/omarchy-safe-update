@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Launch the user-level updater. Never runs as a root daemon.
+set -euo pipefail
+
+if [[ ${EUID} -eq 0 ]]; then
+  echo "omarchy-safe-update runs as your normal user, not as root." >&2
+  exit 1
+fi
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L $SOURCE ]]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+ROOT="$(cd -P "$(dirname "$SOURCE")/.." && pwd)"
+
+if [[ -d $ROOT/lib/osu ]]; then
+  LIB="$ROOT/lib"
+elif [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-safe-update/lib/osu ]]; then
+  LIB="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-safe-update/lib"
+else
+  echo "Could not find omarchy-safe-update libraries." >&2
+  exit 1
+fi
+
+export PYTHONPATH="$LIB${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m osu.cli "$@"

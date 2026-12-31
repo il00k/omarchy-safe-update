@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Omarchy Safe Update">
+  <!-- omarchy-safe-update -->
+  <rect width="64" height="64" rx="14" fill="#1f2933"/>
+  <path d="M32 8 52 16v14c0 13-8.4 22.4-20 26C20.4 52.4 12 43 12 30V16L32 8z" fill="#2F80ED"/>
+  <path d="M32 14 46 19.4V30c0 9.2-5.8 16.2-14 19.2C23.8 46.2 18 39.2 18 30V19.4L32 14z" fill="#f4f7fb"/>
+  <path d="M24 32.5 29.2 38 41 25.5" fill="none" stroke="#E8833A" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,55 @@
+#!/bin/sh
+# Optional root helper for omarchy-safe-update.
+# Accepts no arguments. Downloads pending packages with a private scratch
+# database so the real pacman sync database is not refreshed before the
+# actual Omarchy update.
+#
+# Design credit: Brian Ward's omarchy-auto-update download helper
+# (MIT, commit b2fbc7ba1f9a2e34f0d4d275b1ef59ed28fb5cad) used the same
+# argument-less, private-dbpath pattern. This file is an independent rewrite.
+set -eu
+
+PATH="/usr/bin:/bin"
+export PATH
+umask 077
+
+if [ "$#" -ne 0 ]; then
+    echo "omarchy-safe-update-download: accepts no arguments" >&2
+    exit 2
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "omarchy-safe-update-download: must run as root" >&2
+    exit 1
+fi
+
+dbdir=$(mktemp -d /run/omarchy-safe-update-db.XXXXXX)
+conf=$(mktemp /run/omarchy-safe-update-pacman.XXXXXX)
+cleanup() {
+    rm -rf "$dbdir"
+    rm -f "$conf"
+}
+trap cleanup EXIT INT TERM HUP
+
+chmod 0700 "$dbdir"
+ln -s /var/lib/pacman/local "$dbdir/local"
+if [ -d /var/lib/pacman/sync ]; then
+    cp -a /var/lib/pacman/sync "$dbdir/sync"
+else
+    mkdir -m 0700 "$dbdir/sync"
+fi
+
+# Omarchy sets DownloadUser = alpm. That user cannot read a root-only scratch
+# database, so this helper uses a temporary config with DownloadUser removed.
+# The real /var/lib/pacman/sync database is still left untouched.
+if [ -f /etc/pacman.conf ]; then
+    sed '/^[[:space:]]*DownloadUser/d' /etc/pacman.conf >"$conf"
+else
+    echo "omarchy-safe-update-download: /etc/pacman.conf is missing" >&2
+    exit 1
+fi
+chmod 0600 "$conf"
+
+# -Syuw refreshes the scratch database and downloads packages.
+# It does not install packages and does not write /var/lib/pacman/sync.
+/usr/bin/pacman -Syuw --noconfirm --config "$conf" --dbpath "$dbdir" --logfile /dev/null

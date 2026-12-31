@@ -1,0 +1,7 @@
+# Multi-machine staging is not in this version.
+# Keep each computer on notify-only and approve each one yourself.
+mode = "notify"
+
+[later]
+multi_machine = false
+phone_approval = false

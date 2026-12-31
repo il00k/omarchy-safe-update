@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.il00k.safe-update",
+  "name": "Safe Update",
+  "version": "0.1.0",
+  "author": "il00k",
+  "license": "MIT",
+  "description": "Shows whether Omarchy updates are waiting, and opens approval on this computer.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Safe Update",
+    "description": "Shows update status as an icon. Click it to open the status window.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "colorPalette": "theme",
+      "statusTextLabels": false,
+      "highContrast": false,
+      "distinctShapes": true,
+      "largeText": false,
+      "reducedMotion": false
+    },
+    "schema": [
+      {
+        "key": "colorPalette",
+        "type": "string",
+        "label": "Color palette",
+        "description": "theme follows Omarchy colors. colorblind-safe uses blue, orange, and gray.",
+        "defaultValue": "theme"
+      },
+      {
+        "key": "statusTextLabels",
+        "type": "boolean",
+        "label": "Status text labels",
+        "description": "The bar shows an icon. State words stay in the tooltip and the status window.",
+        "defaultValue": false
+      },
+      {
+        "key": "highContrast",
+        "type": "boolean",
+        "label": "High contrast",
+        "description": "Use stronger contrast on the bar status.",
+        "defaultValue": false
+      },
+      {
+        "key": "distinctShapes",
+        "type": "boolean",
+        "label": "Distinct shapes",
+        "description": "Use a different shape for each state, so status does not depend on color alone.",
+        "defaultValue": true
+      },
+      {
+        "key": "largeText",
+        "type": "boolean",
+        "label": "Larger text",
+        "description": "Use larger text on the bar status.",
+        "defaultValue": false
+      },
+      {
+        "key": "reducedMotion",
+        "type": "boolean",
+        "label": "Reduced motion",
+        "description": "Do not pulse the icon while a check is running.",
+        "defaultValue": false
+      }
+    ]
+  }
+}

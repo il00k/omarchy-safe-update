@@ -1,0 +1,26 @@
+name: Bug report
+description: The updater, installer, or bar status did something wrong.
+title: "Bug: "
+labels: []
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what the updater did.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of omarchy-safe-update --version, if you can run it.
+    validations:
+      required: false
+  - type: textarea
+    id: status
+    attributes:
+      label: Status
+      description: Output of omarchy-safe-update status. Do not include passwords or secrets.
+    validations:
+      required: false

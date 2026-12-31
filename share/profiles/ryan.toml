@@ -1,0 +1,12 @@
+# Example: Ryan's setup
+# Colorblind-safe blue/orange/gray, labels and shapes on, plain notifications.
+mode = "notify"
+
+[accessibility]
+color_palette = "colorblind-safe"
+status_text_labels = true
+high_contrast = false
+distinct_shapes = true
+large_text = false
+plain_notifications = true
+reduced_motion = false
