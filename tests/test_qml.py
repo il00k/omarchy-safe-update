@@ -792,6 +792,449 @@ WidgetButton {
         self.assertIn("font.bold", unknown)
         self.assertIn("font.pixelSize", unknown)
 
+    def test_accessibility_defaults_are_all_off_in_qml_and_manifest(self) -> None:
+        source = WIDGET.read_text(encoding="utf-8")
+        look_fn = qml_function(source, "look")
+        self.assertIn('color_palette: "theme"', look_fn)
+        self.assertIn("high_contrast: false", look_fn)
+        self.assertIn("distinct_shapes: false", look_fn)
+        self.assertIn("large_text: false", look_fn)
+        self.assertIn("reduced_motion: false", look_fn)
+        self.assertNotIn("distinct_shapes: true", look_fn)
+
+        manifest = json.loads((ROOT / "plugin" / "manifest.json").read_text(encoding="utf-8"))
+        defaults = manifest["barWidget"]["defaults"]
+        self.assertEqual(defaults["colorPalette"], "theme")
+        for key in ("statusTextLabels", "highContrast", "distinctShapes", "largeText", "reducedMotion"):
+            self.assertFalse(defaults[key], key)
+        for entry in manifest["barWidget"]["schema"]:
+            if entry["key"] == "colorPalette":
+                self.assertEqual(entry["defaultValue"], "theme")
+            else:
+                self.assertFalse(entry["defaultValue"], entry["key"])
+
+    def test_v11_safety_gate_cards_and_view_isolation(self) -> None:
+        source = WIDGET.read_text(encoding="utf-8")
+        # All v1.1 cards exist and stay hidden on Settings and Help views.
+        for card_id in (
+            "recoveryCard",
+            "errorStateCard",
+            "archNewsBlockingCard",
+            "archNewsOfflineCard",
+            "archNewsAckRow",
+            "preflightCard",
+            "healthCard",
+            "emptyStateCard",
+            "pendingUpdatesCard",
+        ):
+            match = re.search(rf"id:\s*{card_id}\b.*?\n\s*height:", source, re.DOTALL)
+            self.assertIsNotNone(match, card_id)
+            assert match is not None
+            self.assertIn("!root.settingsOpen && !root.helpOpen", match.group(0), card_id)
+
+        # Arch news gate action invokes omarchy-safe-update ack-news.
+        self.assertIn('"omarchy-safe-update", "ack-news", "--yes"', source)
+        self.assertIn("Acknowledge news", source)
+        self.assertIn("Arch news acknowledged", source)
+        self.assertIn("Arch news unreachable", source)
+
+        # Pre-flight, pending updates, reboot badge, health rollback, and recovery copy.
+        self.assertIn("Pre-flight checks", source)
+        self.assertIn("Reboot required", source)
+        self.assertIn("Post-update health", source)
+        self.assertIn("healthRollbackBox", source)
+        self.assertIn("omarchy-safe-update rollback", source)
+        self.assertIn("omarchy-safe-update recover", source)
+        self.assertIn("never deletes /var/lib/pacman/db.lck automatically", source)
+        self.assertIn("Safety gates and recovery", source)
+
+        # Loading and progress animations respect reduced_motion.
+        self.assertIn("!root.look().reduced_motion && root.isLoadingActivity()", source)
+        self.assertIn("!root.look().reduced_motion && indeterminateTrack.visible", source)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_v11_ui_state_logic_matches_backend_payload(self) -> None:
+        source = WIDGET.read_text(encoding="utf-8")
+        v11_functions = (
+            "look",
+            "toneColor",
+            "toneTextColor",
+            "iconState",
+            "statusTitle",
+            "canApprove",
+            "isInitialLoading",
+            "isLoadingActivity",
+            "formatShortDate",
+            "safeExternalLink",
+            "archNewsItems",
+            "blockingNewsItems",
+            "acknowledgedNewsItems",
+            "hasBlockingNews",
+            "hasOfflineNews",
+            "hasAcknowledgedNews",
+            "acknowledgedNewsSummary",
+            "archNewsWarningText",
+            "preflightItems",
+            "preflightFailingItems",
+            "preflightPassingItems",
+            "hasPreflight",
+            "preflightHasBlocking",
+            "preflightAllOk",
+            "preflightLabel",
+            "snapshotBadgeInfo",
+            "systemItems",
+            "pluginItems",
+            "themeItems",
+            "hasThemeUpdates",
+            "cardRows",
+            "pendingItemsList",
+            "rebootRequired",
+            "riskTierRank",
+            "pendingPackageRows",
+            "pendingTotalCount",
+            "riskBadgeLabel",
+            "extraCategorySummary",
+            "healthResults",
+            "failedHealthResults",
+            "passedHealthResults",
+            "failedUnitsList",
+            "pacnewFilesList",
+            "hasHealthReport",
+            "hasFailedHealth",
+            "healthPassed",
+            "healthCheckLabel",
+            "recoveryInfo",
+            "hasRecovery",
+            "recoverySteps",
+            "pacmanLockStatusText",
+            "pacmanLockStatusGlyph",
+            "pacmanLockStatusTone",
+            "hasErrorState",
+            "errorStateTitle",
+            "isCheckNeededEmpty",
+            "isNotCheckedEmpty",
+            "isUpToDateEmpty",
+        )
+        functions = "\n".join(qml_function(source, name) for name in v11_functions)
+        binds = "\n".join("root.%s = %s;" % (name, name) for name in v11_functions)
+        script = """
+const Commons = {
+  Color: {
+    accent: "#7aa2f7",
+    warning: "#e0af68",
+    urgent: "#f7768e",
+    foreground: "#c0caf5",
+  },
+};
+const Qt = {
+  formatDate: function(d) {
+    const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    return months[d.getUTCMonth()] + " " + d.getUTCDate() + ", " + d.getUTCFullYear();
+  },
+};
+function setting(_key, fallback) { return fallback; }
+const root = {
+  statusData: null,
+  checkRunning: false,
+  colorblindBlue: "#56B4E9",
+  colorblindOrange: "#E69F00",
+  colorblindVermillion: "#D55E00",
+  colorblindTeal: "#009E73",
+  colorblindGray: "#949BA4",
+  primaryTextColor: function() { return "#ffffff"; },
+  secondaryTextColor: function() { return "#a9b1d6"; },
+};
+%s
+%s
+const out = {};
+
+// 1. Fresh/initial loading state & default-off accessibility
+out.defaultLook = root.look();
+out.initialLoading = {
+  loading: root.isInitialLoading(),
+  activity: root.isLoadingActivity(),
+  title: root.statusTitle(),
+  upToDate: root.isUpToDateEmpty(),
+  themeOk: root.toneColor("ok"),
+  themeDanger: root.toneColor("danger"),
+};
+
+// 2. Colorblind-safe & high-contrast theme helpers
+root.statusData = {
+  phase: "idle",
+  checked: true,
+  label: "No updates",
+  accessibility: {
+    color_palette: "colorblind-safe",
+    high_contrast: true,
+    distinct_shapes: false,
+    large_text: true,
+    reduced_motion: true,
+  },
+};
+out.a11y = {
+  cbOk: root.toneColor("ok"),
+  cbDanger: root.toneColor("danger"),
+  cbWarn: root.toneColor("warning"),
+  hcText: root.toneTextColor("danger"),
+  upToDate: root.isUpToDateEmpty(),
+  title: root.statusTitle(),
+};
+
+// 3. Blocking Arch news + preflight fail + risky pending packages + reboot required
+root.statusData = {
+  phase: "ready",
+  checked: true,
+  label: "Updates ready",
+  package_count: 3,
+  packages: ["ripgrep 14.1.0-1 -> 14.1.1-1", "linux 6.12.1-1 -> 6.12.2-1", "mesa 24.1-1 -> 24.2-1"],
+  pending_items: [
+    { name: "ripgrep", old_version: "14.1.0-1", new_version: "14.1.1-1", source: "aur", risky: false, risk_level: "low", risk_reason: "", reboot_needed: false },
+    { name: "mesa", old_version: "24.1-1", new_version: "24.2-1", source: "system", risky: true, risk_level: "medium", risk_reason: "graphics driver", reboot_needed: false },
+    { name: "linux", old_version: "6.12.1-1", new_version: "6.12.2-1", source: "system", risky: true, risk_level: "high", risk_reason: "kernel", reboot_needed: true },
+  ],
+  reboot_needed: true,
+  arch_news_blocking: true,
+  arch_news_offline: false,
+  arch_news_warning: "",
+  arch_news_items: [
+    { id: "n1", title: "grub requires manual intervention", link: "https://archlinux.org/news/grub/", published: "2026-12-28T10:00:00+00:00", summary: "Run grub-install.", blocking: true, acknowledged: false },
+    { id: "n2", title: "evil link test", link: "javascript:alert(1)", published: "", summary: "", blocking: false, acknowledged: false },
+  ],
+  preflight_ok: false,
+  preflight: [
+    { name: "power", ok: false, blocking: true, detail: "on battery at 18%%; plug in or charge to 30%%" },
+    { name: "disk", ok: true, blocking: false, detail: "45.0 GB free (needs 10 GB)" },
+    { name: "pacman_lock", ok: true, blocking: false, detail: "pacman is not locked" },
+    { name: "keyring", ok: true, blocking: false, detail: "the keyring is current for this update" },
+  ],
+  snapshot_strategy: "osu-managed",
+  categories: { mise: ["node"], firmware: ["BIOS"] },
+};
+out.readyBlocked = {
+  blockingNews: root.hasBlockingNews(),
+  ackNews: root.hasAcknowledgedNews(),
+  offlineNews: root.hasOfflineNews(),
+  canApprove: root.canApprove(),
+  safeHttps: root.safeExternalLink("https://archlinux.org/news/grub/"),
+  safeJs: root.safeExternalLink("javascript:alert(1)"),
+  safeHttp: root.safeExternalLink("http://archlinux.org/news/grub/"),
+  shortDate: root.formatShortDate("2026-12-28T10:00:00+00:00"),
+  preflightAllOk: root.preflightAllOk(),
+  preflightFailing: root.preflightFailingItems().map(function(i) { return root.preflightLabel(i.name); }),
+  preflightPassingCount: root.preflightPassingItems().length,
+  snapshotBadge: root.snapshotBadgeInfo(),
+  reboot: root.rebootRequired(),
+  rowNames: root.pendingPackageRows().map(function(r) { return r.name; }),
+  firstRowVersion: root.pendingPackageRows()[0].versionText,
+  firstRowRisk: root.riskBadgeLabel(root.pendingPackageRows()[0]),
+  extraSummary: root.extraCategorySummary(),
+};
+
+// 4. Acknowledged news + passing preflight
+root.statusData.arch_news_blocking = false;
+root.statusData.arch_news_items[0].blocking = false;
+root.statusData.arch_news_items[0].acknowledged = true;
+root.statusData.arch_news_acknowledged_ids = ["n1"];
+root.statusData.preflight_ok = true;
+root.statusData.preflight[0] = { name: "power", ok: true, blocking: false, detail: "on AC power" };
+out.acked = {
+  blockingNews: root.hasBlockingNews(),
+  ackNews: root.hasAcknowledgedNews(),
+  ackSummary: root.acknowledgedNewsSummary(),
+  canApprove: root.canApprove(),
+  preflightAllOk: root.preflightAllOk(),
+};
+
+// 5. Offline Arch news warning
+root.statusData.arch_news_items = [];
+root.statusData.arch_news_offline = true;
+root.statusData.arch_news_warning = "Arch news could not be checked: no network.";
+out.offline = {
+  offlineNews: root.hasOfflineNews(),
+  blockingNews: root.hasBlockingNews(),
+  ackNews: root.hasAcknowledgedNews(),
+  canApprove: root.canApprove(),
+  warning: root.archNewsWarningText(),
+};
+
+// 6. Post-update health pass vs fail
+root.statusData = {
+  phase: "idle",
+  checked: true,
+  label: "No updates",
+  health_results: [
+    { name: "network", ok: true, detail: "network lookup works" },
+    { name: "failed_units", ok: true, detail: "1 unit(s) were already failed before the update", units: ["old.service"] },
+  ],
+  failed_units: ["old.service"],
+  pacnew_files: ["/etc/pacman.conf.pacnew"],
+};
+out.healthPass = {
+  hasReport: root.hasHealthReport(),
+  passed: root.healthPassed(),
+  failed: root.hasFailedHealth(),
+  pacnewCount: root.pacnewFilesList().length,
+};
+
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Needs attention",
+  health_results: [
+    { name: "network", ok: true, detail: "network lookup works" },
+    { name: "failed_units", ok: false, detail: "1 unit(s) failed: pipewire.service", units: ["pipewire.service"] },
+    { name: "local-app", ok: false, detail: "http://127.0.0.1:8080 did not respond" },
+    { name: "local-db", ok: false, detail: "port 5432 is closed" },
+  ],
+  failed_units: ["pipewire.service"],
+};
+out.healthFail = {
+  passed: root.healthPassed(),
+  failed: root.hasFailedHealth(),
+  failedNames: root.failedHealthResults().map(function(i) { return i.name; }),
+  units: root.failedUnitsList(),
+  title: root.statusTitle(),
+};
+
+// 7. Interrupted-update recovery: stale lock vs live lock
+root.statusData = {
+  phase: "failed",
+  checked: true,
+  label: "Interrupted",
+  recovery: {
+    detected: true,
+    stuck_phase: "installing",
+    lock_present: true,
+    pacman_running: false,
+    stale_lock: true,
+    summary: "The last update stopped while it was installing.",
+    steps: ["Run omarchy update again.", "Reset with omarchy-safe-update recover."],
+  },
+};
+out.recoveryStale = {
+  hasRecovery: root.hasRecovery(),
+  canApprove: root.canApprove(),
+  icon: root.iconState(),
+  title: root.statusTitle(),
+  lockText: root.pacmanLockStatusText(),
+  lockTone: root.pacmanLockStatusTone(),
+  stepsCount: root.recoverySteps().length,
+};
+
+root.statusData.recovery.pacman_running = true;
+root.statusData.recovery.stale_lock = false;
+out.recoveryLive = {
+  lockText: root.pacmanLockStatusText(),
+  lockTone: root.pacmanLockStatusTone(),
+};
+
+// 8. Post-recovery Check needed + Check failed error state
+root.statusData = { phase: "idle", checked: true, label: "Check needed" };
+out.checkNeeded = {
+  title: root.statusTitle(),
+  checkNeeded: root.isCheckNeededEmpty(),
+  upToDate: root.isUpToDateEmpty(),
+};
+
+root.statusData = { phase: "failed", checked: true, label: "Check failed", detail: "checkupdates failed" };
+out.checkFailed = {
+  errorState: root.hasErrorState(),
+  errorTitle: root.errorStateTitle(),
+  canApprove: root.canApprove(),
+};
+
+process.stdout.write(JSON.stringify(out));
+""" % (functions, binds)
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(result.stdout)
+
+        self.assertEqual(
+            out["defaultLook"],
+            {
+                "color_palette": "theme",
+                "high_contrast": False,
+                "distinct_shapes": False,
+                "large_text": False,
+                "reduced_motion": False,
+            },
+        )
+        self.assertTrue(out["initialLoading"]["loading"])
+        self.assertTrue(out["initialLoading"]["activity"])
+        self.assertEqual(out["initialLoading"]["title"], "Loading status…")
+        self.assertFalse(out["initialLoading"]["upToDate"])
+        self.assertEqual(out["initialLoading"]["themeOk"], "#7aa2f7")
+        self.assertEqual(out["initialLoading"]["themeDanger"], "#f7768e")
+
+        self.assertEqual(out["a11y"]["cbOk"], "#009E73")
+        self.assertEqual(out["a11y"]["cbDanger"], "#D55E00")
+        self.assertEqual(out["a11y"]["cbWarn"], "#E69F00")
+        self.assertEqual(out["a11y"]["hcText"], "#ffffff")
+        self.assertTrue(out["a11y"]["upToDate"])
+        self.assertEqual(out["a11y"]["title"], "Up to date")
+
+        rb = out["readyBlocked"]
+        self.assertTrue(rb["blockingNews"])
+        self.assertFalse(rb["ackNews"])
+        self.assertFalse(rb["offlineNews"])
+        self.assertFalse(rb["canApprove"])
+        self.assertEqual(rb["safeHttps"], "https://archlinux.org/news/grub/")
+        self.assertEqual(rb["safeJs"], "")
+        self.assertEqual(rb["safeHttp"], "")
+        self.assertEqual(rb["shortDate"], "Dec 28, 2026")
+        self.assertFalse(rb["preflightAllOk"])
+        self.assertEqual(rb["preflightFailing"], ["Power"])
+        self.assertEqual(rb["preflightPassingCount"], 3)
+        self.assertEqual(rb["snapshotBadge"]["label"], "Snapshot: ready")
+        self.assertTrue(rb["reboot"])
+        self.assertEqual(rb["rowNames"], ["linux", "mesa", "ripgrep"])
+        self.assertEqual(rb["firstRowVersion"], "6.12.1-1 → 6.12.2-1")
+        self.assertEqual(rb["firstRowRisk"], "High · kernel")
+        self.assertIn("1 dev tool", rb["extraSummary"])
+        self.assertIn("1 firmware", rb["extraSummary"])
+
+        self.assertFalse(out["acked"]["blockingNews"])
+        self.assertTrue(out["acked"]["ackNews"])
+        self.assertIn("grub requires manual intervention", out["acked"]["ackSummary"])
+        self.assertTrue(out["acked"]["canApprove"])
+        self.assertTrue(out["acked"]["preflightAllOk"])
+
+        self.assertTrue(out["offline"]["offlineNews"])
+        self.assertFalse(out["offline"]["blockingNews"])
+        self.assertFalse(out["offline"]["ackNews"])
+        self.assertTrue(out["offline"]["canApprove"])
+        self.assertIn("no network", out["offline"]["warning"])
+
+        self.assertTrue(out["healthPass"]["hasReport"])
+        self.assertTrue(out["healthPass"]["passed"])
+        self.assertFalse(out["healthPass"]["failed"])
+        self.assertEqual(out["healthPass"]["pacnewCount"], 1)
+
+        self.assertFalse(out["healthFail"]["passed"])
+        self.assertTrue(out["healthFail"]["failed"])
+        self.assertEqual(out["healthFail"]["failedNames"], ["failed_units", "local-app", "local-db"])
+        self.assertEqual(out["healthFail"]["units"], ["pipewire.service"])
+        self.assertEqual(out["healthFail"]["title"], "Needs attention")
+
+        self.assertTrue(out["recoveryStale"]["hasRecovery"])
+        self.assertFalse(out["recoveryStale"]["canApprove"])
+        self.assertEqual(out["recoveryStale"]["icon"], "error")
+        self.assertEqual(out["recoveryStale"]["title"], "Recovery needed")
+        self.assertIn("stale", out["recoveryStale"]["lockText"])
+        self.assertEqual(out["recoveryStale"]["lockTone"], "danger")
+        self.assertEqual(out["recoveryStale"]["stepsCount"], 2)
+
+        self.assertIn("live", out["recoveryLive"]["lockText"])
+        self.assertEqual(out["recoveryLive"]["lockTone"], "warning")
+
+        self.assertEqual(out["checkNeeded"]["title"], "Check needed")
+        self.assertTrue(out["checkNeeded"]["checkNeeded"])
+        self.assertFalse(out["checkNeeded"]["upToDate"])
+
+        self.assertTrue(out["checkFailed"]["errorState"])
+        self.assertEqual(out["checkFailed"]["errorTitle"], "Update check failed")
+        self.assertFalse(out["checkFailed"]["canApprove"])
+
 
 if __name__ == "__main__":
     unittest.main()

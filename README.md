@@ -64,6 +64,8 @@ If you still use Waybar, add the snippet from `~/.local/share/omarchy-safe-updat
 | See status | `omarchy-safe-update status` |
 | Check now | `omarchy-safe-update check` |
 | See status and approve | Click the bar icon, or run `omarchy-safe-update window` |
+| Acknowledge blocking Arch news | Choose **Acknowledge news** in the status window, or run `omarchy-safe-update ack-news` |
+| Recover an interrupted update | `omarchy-safe-update recover` |
 | Cancel before install starts | Right-click the bar icon, or run `omarchy-safe-update cancel` |
 | Pause | `omarchy-safe-update pause 1d` |
 | Resume | `omarchy-safe-update resume` |
@@ -99,12 +101,22 @@ omarchy-safe-update helper install
 
 The helper accepts no arguments, uses a private scratch database, and never installs packages. Background downloads use `sudo -n` and fail cleanly if that is not allowed. This project never offers a passwordless sudo rule for the whole update.
 
-## Health checks and rollback
+## Safety gates, health checks, and rollback
 
-Before installing, the app backs up `~/.config`. After Omarchy finishes, it runs health checks. If a check fails, it tells you and shows how to roll back with Omarchy's snapshots:
+Before downloading or installing, Safe Update runs safety checks and shows them in the status window:
+
+- **Arch news gate** — blocks approval when recent Arch Linux news requires manual intervention until you review and acknowledge it (`omarchy-safe-update ack-news`), or warns if the feed cannot be reached
+- **Pre-flight checks** — checks AC/battery level, free disk space, pacman lock state, and keyring readiness
+- **Risk flags and reboot badge** — shows old → new package versions, flags kernel, GPU driver, systemd, bootloader, and package-manager updates, and shows a **Reboot required** badge when a restart will be needed
+- **Verified snapshot and `~/.config` backup** — ensures an active snap-pac `PreTransaction` hook or a verified `snapper create` snapshot plus a `~/.config` backup before `omarchy update`
+- **Post-update health checks** — checks network, display, Omarchy shell, audio, failed systemd units, and custom service/port/URL checks, and highlights `.pacnew`/`.pacsave` files
+- **Interrupted-update recovery** — detects interrupted updates and live vs. stale `/var/lib/pacman/db.lck` locks, guiding recovery via `omarchy-safe-update recover` without ever auto-deleting `db.lck`
+
+If a health check fails, the status window lists the failing checks and units alongside rollback guidance:
 
 ```bash
 omarchy-safe-update rollback
+omarchy-safe-update recover
 omarchy-safe-update restore-config
 ```
 
