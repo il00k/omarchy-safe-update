@@ -819,7 +819,13 @@ class HealthTests(unittest.TestCase):
         self.assertIn("already failed", detail)
 
     def test_user_units_are_reported_too(self) -> None:
-        runner = runner_for({("systemctl", "--user", "--failed"): (0, "waybar.service loaded failed failed bar\n")})
+        # Both queries are mocked so the host's own failed units never leak in.
+        runner = runner_for(
+            {
+                ("systemctl", "--failed"): (0, ""),
+                ("systemctl", "--user", "--failed"): (0, "waybar.service loaded failed failed bar\n"),
+            }
+        )
         self.assertEqual(health.failed_units(runner), ["user:waybar.service"])
 
     def test_audio_up_and_down(self) -> None:
@@ -877,8 +883,11 @@ class HealthTests(unittest.TestCase):
 
             state, out = silent(approve, cfg, assume_yes=True, runner=runner)
             self.assertEqual(state["label"], "Needs attention")
-            self.assertIn("Limine boot menu", state["detail"])
-            self.assertIn("Limine boot menu", out)
+            # Snapshots are off here, so no snapshot rollback may be claimed.
+            self.assertFalse(state["snapshot_taken"])
+            self.assertIn("No pre-update snapshot was taken", state["detail"])
+            self.assertNotIn("Limine boot menu", state["detail"])
+            self.assertNotIn("Limine boot menu", out)
             self.assertEqual(state["failed_units"], ["bluetooth.service"])
             self.assertTrue(state["reboot_needed"])
             self.assertEqual(state["pacnew_files"], [str(env.root / "etc" / "mkinitcpio.conf.pacnew")])

@@ -407,7 +407,8 @@ class FlowTests(unittest.TestCase):
             self.assertTrue(called["health"])
             self.assertEqual(state["phase"], "failed")
             self.assertIn("flatpak update", state["detail"])
-            self.assertIn("Rollback", state["detail"])
+            self.assertIn("No pre-update snapshot was taken", state["detail"])
+            self.assertNotIn("Rollback is available", state["detail"])
 
     def test_stale_category_error_does_not_hide_later_failure(self) -> None:
         with TempHome() as env:

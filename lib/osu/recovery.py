@@ -60,8 +60,8 @@ def detect(state: dict[str, Any], runner: Runner = run, *, update_running: bool 
     steps: list[str] = []
     summary_bits: list[str] = []
     if lock["pacman_running"]:
-        summary_bits.append("pacman is running right now.")
-        steps.append("Wait for pacman to finish. Do not delete its lock while it runs.")
+        summary_bits.append("pacman is running or could not be verified.")
+        steps.append("Wait for pacman to finish. Do not delete its lock while it may be running.")
     if stuck:
         summary_bits.append(f"The last update stopped while it was {stuck}.")
         steps.append("Run omarchy update again in a terminal to finish the full upgrade.")

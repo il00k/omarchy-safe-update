@@ -215,7 +215,45 @@ def _interrupted(state: dict[str, Any], runner: Runner) -> bool:
 
 
 def _news_since(state: dict[str, Any]) -> datetime | None:
+    """Arch news newer than this needs reading before the next update.
+
+    The cutoff only moves after an update whose news check reached the feed,
+    so posts missed while the feed was unreachable still block. Only states
+    saved before the cutoff existed fall back to the last update time.
+    """
+    if "arch_news_cutoff_at" in state:
+        return parse_iso(state.get("arch_news_cutoff_at") or "")
     return parse_iso(state.get("last_update_at") or "")
+
+
+def _apply_news(state: dict[str, Any], result: dict[str, Any], checked_at: str) -> None:
+    """Store a news gate result without dropping an earlier unacknowledged block."""
+    acknowledged = set(state.get("arch_news_acknowledged_ids") or [])
+    state.update(news.carry_forward(result, state, acknowledged))
+    if not state.get("arch_news_offline"):
+        state["arch_news_checked_at"] = checked_at
+
+
+def _refresh_news(state: dict[str, Any]) -> None:
+    """Check the Arch news feed again. A failed refresh never clears a known block."""
+    checked_at = iso()
+    result = check.arch_news(_news_since(state), set(state.get("arch_news_acknowledged_ids") or []))
+    _apply_news(state, result, checked_at)
+
+
+def _advance_news_cutoff(state: dict[str, Any], before: datetime | None) -> None:
+    """After an update, move the news cutoff to the last check that reached the feed.
+
+    before is the cutoff from before the update. Nothing moves when the last
+    check was offline: a post published during the outage was never seen, so
+    it must still be in the next check's window. An empty cutoff means the
+    standard lookback window.
+    """
+    cutoff = before
+    checked = parse_iso(state.get("arch_news_checked_at") or "")
+    if not state.get("arch_news_offline") and checked is not None and (cutoff is None or checked > cutoff):
+        cutoff = checked
+    state["arch_news_cutoff_at"] = iso(cutoff) if cutoff is not None else ""
 
 
 def _check_and_download(
@@ -227,6 +265,7 @@ def _check_and_download(
 ) -> dict[str, Any]:
     _set(state, phase="checking", color="gray", label="Checking…", detail="Looking for updates.")
     progress.start_activity("checking", "Checking…")
+    news_checked_at = iso()
     report = check.collect(
         cfg,
         runner,
@@ -257,7 +296,7 @@ def _check_and_download(
     state["packages"] = packages
     state["pending_items"] = check.pending_items(cfg, report)
     state["reboot_needed"] = any(item["reboot_needed"] for item in state["pending_items"])
-    state.update(report["arch_news"])
+    _apply_news(state, report["arch_news"], news_checked_at)
     preflight_reasons = _preflight(cfg, state, runner)
     state["pending_count"] = count
     state.pop("category_error", None)
@@ -382,6 +421,9 @@ def approve(
         if state.get("phase") not in {"ready", "waiting", "failed"}:
             print(news.safe_text(state.get("detail")) or "Nothing to approve.")
             return state
+        # A post published since the last check must block this approval too.
+        _refresh_news(state)
+        save_state(state)
         blocking_news = news.blocking_items(state)
         if blocking_news:
             print(_news_block_message(blocking_news))
@@ -581,6 +623,9 @@ def _install(
         plan = {"strategy": "skipped", "ok": True, "detail": "Snapshots are turned off (backup.require_snapshot = false)."}
     state["snapshot_strategy"] = plan["strategy"]
     state["snapshot_detail"] = plan["detail"]
+    # True only once a pre-update snapshot is known to exist (or a verified
+    # snap-pac hook will take one), so rollback is never claimed without one.
+    state["snapshot_taken"] = False
     if not plan["ok"]:
         return _snapshot_stopped(cfg, state, plan["detail"], runner)
 
@@ -628,6 +673,10 @@ def _install(
             if not ok:
                 return _snapshot_stopped(cfg, state, detail, runner)
             state["snapshot_detail"] = detail
+            state["snapshot_taken"] = True
+    elif plan["strategy"] == "pacman-hook" and not dry_run:
+        # The verified hook aborts the transaction when its snapshot fails.
+        state["snapshot_taken"] = True
 
     # Last chance to cancel, on every snapshot path, before the install phase
     # is saved and omarchy update starts.
@@ -674,8 +723,11 @@ def _install(
         return _set(state, phase="failed", color="orange", label="Failed", detail=detail)
 
     updated = list(state.get("packages") or [])
+    if cfg["categories"].get("aur"):
+        # omarchy update installs AUR packages too; an AUR kernel or driver needs a restart as well.
+        updated.extend(str(line) for line in (state.get("categories") or {}).get("aur") or [])
     if not dry_run:
-        # Arch news newer than this needs reading before the next update.
+        _advance_news_cutoff(state, _news_since(state))
         state["last_update_at"] = iso()
     _set(state, phase="health", color="orange", label="Checking health", detail="Running health checks.")
     results = health.run_checks(cfg, baseline=baseline, runner=runner)
@@ -701,16 +753,22 @@ def _install(
         event = "health_failed" if failed else "install_failed"
         notify.send(cfg, "Update needs attention", detail, event=event, runner=runner)
         print(detail)
-        print(snapshot.rollback_instructions())
+        if state.get("snapshot_taken"):
+            print(snapshot.rollback_instructions())
+            rollback_note = "Rollback is available from the Limine boot menu snapshot; see: omarchy-safe-update rollback."
+        else:
+            rollback_note = (
+                "No pre-update snapshot was taken, so no snapshot rollback is available. "
+                "Restore ~/.config with: omarchy-safe-update restore-config"
+            )
+            print(rollback_note)
         progress.set_idle(str(cfg.get("mode") or "notify"))
         return _set(
             state,
             phase="failed",
             color="orange",
             label="Needs attention",
-            detail=" ".join(
-                [detail, "Rollback is available from the Limine boot menu snapshot; see: omarchy-safe-update rollback.", *after_notes]
-            ),
+            detail=" ".join([detail, rollback_note, *after_notes]),
             last_result="health_failed" if failed else "category_failed",
         )
     notify.send(cfg, "Update finished", "Health checks passed.", event="done", runner=runner)

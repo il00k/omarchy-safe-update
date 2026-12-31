@@ -92,7 +92,7 @@ def fetch_feed(url: str, timeout: float = TIMEOUT) -> bytes:
     return raw
 
 
-def _text(node: ElementTree.Element | None, limit: int) -> str:
+def _text(node: ElementTree.Element | None, limit: int | None) -> str:
     if node is None or not node.text:
         return ""
     return safe_text(unescape(TAG_RE.sub(" ", node.text)), limit)
@@ -124,11 +124,15 @@ def parse_feed(raw: bytes) -> list[dict[str, Any]]:
         raise FeedError("the Arch news feed could not be read") from exc
     items = []
     for node in root.findall("./channel/item"):
-        title = _text(node.find("title"), 200)
+        full_title = _text(node.find("title"), None)
+        title = full_title[:200]
         link_node = node.find("link")
         # The raw text: cleaning it first could turn a bad link into a different address.
         link = safe_link(link_node.text if link_node is not None else "")
-        summary = _text(node.find("description"), 600)
+        # Match against the full text: an intervention notice past the
+        # display cut-off must still block.
+        description = _text(node.find("description"), None)
+        summary = description[:600]
         if not title:
             continue
         items.append(
@@ -138,7 +142,7 @@ def parse_feed(raw: bytes) -> list[dict[str, Any]]:
                 "link": link,
                 "published": _published(_text(node.find("pubDate"), 64)),
                 "summary": summary,
-                "manual_intervention": bool(INTERVENTION_RE.search(title + " " + summary)),
+                "manual_intervention": bool(INTERVENTION_RE.search(full_title + " " + description)),
             }
         )
     return items
@@ -196,6 +200,37 @@ def gate(
     result["arch_news_offline"] = False
     result["arch_news_warning"] = ""
     return result
+
+
+def carry_forward(
+    result: dict[str, Any],
+    previous: dict[str, Any],
+    acknowledged: set[str],
+) -> dict[str, Any]:
+    """Keep every earlier unacknowledged blocking post that this result does not list.
+
+    A failed refresh lists nothing, and a post can drop out of the feed, but
+    neither makes the intervention it asks for any less needed. Only
+    acknowledging a post clears its block. When the refresh failed, the
+    earlier posts stay listed for display too.
+    """
+    fresh = list(result.get("arch_news_items") or [])
+    listed = {item.get("id") for item in fresh}
+    offline = bool(result.get("arch_news_offline"))
+    kept = []
+    for item in previous.get("arch_news_items") or []:
+        if not isinstance(item, dict) or item.get("id") in listed:
+            continue
+        acked = item.get("id") in acknowledged
+        still_blocking = bool(item.get("blocking")) and not acked
+        if still_blocking or offline:
+            kept.append({**item, "blocking": still_blocking, "acknowledged": acked or bool(item.get("acknowledged"))})
+    items = fresh + kept
+    return {
+        **result,
+        "arch_news_items": items,
+        "arch_news_blocking": any(item.get("blocking") for item in items),
+    }
 
 
 def blocking_items(state: dict[str, Any]) -> list[dict[str, Any]]:

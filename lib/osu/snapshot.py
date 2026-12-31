@@ -73,20 +73,34 @@ def _code_lines(text: str, comment: str) -> list[str]:
     return lines
 
 
+class HookDirsUnknown(Exception):
+    """pacman's hook folders cannot be worked out for certain."""
+
+
+def _last_wins(folders: list[Path]) -> tuple[Path, ...]:
+    """Drop repeats, keeping each folder at its last position, as pacman-conf does."""
+    return tuple(reversed(dict.fromkeys(reversed(folders))))
+
+
 def hook_dirs(conf: Path | None = None) -> tuple[Path, ...]:
     """Hook folders in pacman's precedence order, lowest first.
 
     pacman always reads the packaged hooks first, then every HookDir from
     pacman.conf's [options] in order (or /etc/pacman.d/hooks when none is
     set). A later folder's hook replaces an earlier one of the same name.
+
+    Raises HookDirsUnknown when [options] pulls in another file with Include,
+    or pacman.conf exists but cannot be read: that file could set HookDir.
     """
     path = conf or PACMAN_CONF
     configured: list[Path] = []
     try:
         with open(path, "rb") as handle:
             text = handle.read(MAX_CONF_BYTES).decode("utf-8", "replace")
-    except OSError:
+    except FileNotFoundError:
         text = ""
+    except OSError as exc:
+        raise HookDirsUnknown(f"{path} could not be read ({exc})") from exc
     section = ""
     for line in _code_lines(text, "#"):
         if line.startswith("[") and line.endswith("]"):
@@ -95,22 +109,35 @@ def hook_dirs(conf: Path | None = None) -> tuple[Path, ...]:
         if section != "options" or "=" not in line:
             continue
         key, value = (part.strip() for part in line.split("=", 1))
+        if key == "Include":
+            raise HookDirsUnknown("pacman.conf's [options] includes another file")
         if key == "HookDir":
             for word in value.split():
                 if word.startswith("/"):
                     configured.append(Path(word))
-    folders = [SYSTEM_HOOK_DIR, *(configured or [DEFAULT_HOOK_DIR])]
-    return tuple(dict.fromkeys(folders))
+    return _last_wins([SYSTEM_HOOK_DIR, *(configured or [DEFAULT_HOOK_DIR])])
 
 
 def effective_hooks(folders: tuple[Path, ...] | None = None) -> dict[str, Path]:
-    """Hook files pacman would load, by file name, later folders overriding earlier ones."""
+    """Hook files pacman would load, by file name, later folders overriding earlier ones.
+
+    Fails closed: returns {} when the folders are unknown or one exists but
+    cannot be listed, since an unread folder could mask the snap-pac hook.
+    Then detect_strategy() takes this app's own snapshot.
+    """
+    if folders is None:
+        try:
+            folders = hook_dirs()
+        except HookDirsUnknown:
+            return {}
     hooks: dict[str, Path] = {}
-    for folder in folders if folders is not None else hook_dirs():
+    for folder in folders:
         try:
             entries = sorted(folder.iterdir())
-        except OSError:
+        except FileNotFoundError:
             continue
+        except OSError:
+            return {}
         for entry in entries:
             if entry.name.endswith(".hook"):
                 hooks[entry.name] = entry

@@ -97,6 +97,8 @@ def default_state() -> dict[str, Any]:
         "failed_units": [],
         "pacnew_files": [],
         "last_update_at": "",
+        "arch_news_checked_at": "",
+        "snapshot_taken": False,
         "updated_at": iso(),
     }
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -48,19 +49,16 @@ def _unit_line_safe(value: str) -> bool:
     return bool(value) and not any(char < " " or char >= "\x7f" for char in value)
 
 
-# systemd splits ExecStart on whitespace and reads quotes, backslashes, and
-# % specifiers itself. A leading @ - + ! or : changes how it runs the command.
-EXEC_UNSAFE_CHARS = frozenset(" \t\"'`\\%;")
-EXEC_PREFIX_CHARS = frozenset("@-+!:")
+# A positive allowlist. systemd splits ExecStart on whitespace, reads quotes,
+# backslashes, % specifiers and $ variables itself, and a leading @ - + ! : or |
+# changes how it runs the command. Only a plain path or name, starting with /
+# or a letter or digit, is written as-is.
+EXEC_SAFE_RE = re.compile(r"[A-Za-z0-9/][A-Za-z0-9._/+-]*")
 
 
 def _executable_safe(value: str) -> bool:
     """True only for a path systemd would run exactly as written, with no prefix."""
-    return (
-        _unit_line_safe(value)
-        and value[0] not in EXEC_PREFIX_CHARS
-        and not any(char in EXEC_UNSAFE_CHARS or char.isspace() for char in value)
-    )
+    return _unit_line_safe(value) and EXEC_SAFE_RE.fullmatch(value) is not None
 
 
 def executable() -> str:
